@@ -1,0 +1,5 @@
+{
+  "name": "Remix: Path Puzzle",
+  "description": "A grid-based puzzle strategy game where you create a path for the Queen to travel from bottom to top.",
+  "requestFramePermissions": []
+}
