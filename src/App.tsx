@@ -47,16 +47,49 @@ export default function App() {
 
   const getEntryPoint = (color: string) => {
     if (!level || !grid) return null;
-    for (let c = 0; c < level.cols; c++) {
-      let currentRow = level.rows - 1;
-      while (currentRow >= 0 && grid[currentRow][c].state === 'path') {
-        currentRow--;
-      }
-      if (currentRow >= 0 && grid[currentRow][c].color === color && grid[currentRow][c].state === 'colored') {
-        return { row: currentRow, col: c };
+    let candidates: {row: number, col: number}[] = [];
+
+    for (let r = 0; r < level.rows; r++) {
+      for (let c = 0; c < level.cols; c++) {
+        if (grid[r][c].state === 'colored' && grid[r][c].color === color) {
+          let isAccessible = false;
+          if (r === level.rows - 1) {
+            isAccessible = true;
+          } else {
+            const neighbors = [
+              { r: r + 1, c: c },
+              { r: r - 1, c: c },
+              { r: r, c: c + 1 },
+              { r: r, c: c - 1 },
+            ];
+            for (const n of neighbors) {
+              if (
+                n.r >= 0 && n.r < level.rows &&
+                n.c >= 0 && n.c < level.cols &&
+                grid[n.r][n.c].state === 'path'
+              ) {
+                isAccessible = true;
+                break;
+              }
+            }
+          }
+
+          if (isAccessible) {
+            candidates.push({ row: r, col: c });
+          }
+        }
       }
     }
-    return null;
+
+    if (candidates.length === 0) return null;
+
+    // Sort: furthest row first (smallest r), then left to right (smallest c)
+    candidates.sort((a, b) => {
+      if (a.row !== b.row) return a.row - b.row;
+      return a.col - b.col;
+    });
+
+    return candidates[0];
   };
 
   const handleWaitingSlotClick = (slotIdx: number) => {
@@ -212,23 +245,15 @@ export default function App() {
       );
 
       if (validMoves.length > 0) {
-        // Direction Persistence & Priority: Up > Left > Right > Down
-        const priority = ['up', 'left', 'right', 'down'];
+        // Priority: Up > Right > Left > Down
+        const priority = ['up', 'right', 'left', 'down'];
         let move = null;
         
-        // 1. Try to continue in the same direction first
-        if (activeBlob.lastDir) {
-          move = validMoves.find(m => m.dir === activeBlob.lastDir);
-        }
-        
-        // 2. Otherwise follow the priority list
-        if (!move) {
-          for (const pDir of priority) {
-            const found = validMoves.find(m => m.dir === pDir);
-            if (found) {
-              move = found;
-              break;
-            }
+        for (const pDir of priority) {
+          const found = validMoves.find(m => m.dir === pDir);
+          if (found) {
+            move = found;
+            break;
           }
         }
 
@@ -412,76 +437,52 @@ export default function App() {
   if (!level) return null;
 
   return (
-    <div className="min-h-screen bg-[#0f172a] text-slate-100 font-sans flex flex-col items-center p-4 select-none touch-none">
-      <header className="w-full max-w-md flex justify-between items-center mb-6">
+    <div className="min-h-screen bg-[#4a5568] text-slate-100 font-sans flex flex-col items-center p-4 select-none touch-none overflow-hidden">
+      <header className="w-full max-w-md flex justify-between items-center mb-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tighter text-white uppercase">PATH PUZZLE</h1>
-          <p className="text-xs text-slate-400 uppercase tracking-widest">Level {currentLevelNumber}</p>
+          <h1 className="text-2xl font-bold tracking-tighter text-white uppercase drop-shadow-md">PATH PUZZLE</h1>
+          <div className="bg-blue-500 rounded-full px-4 py-1 inline-block mt-1 shadow-inner border border-blue-400">
+             <p className="text-xs text-white uppercase font-bold tracking-widest">Level {currentLevelNumber}</p>
+          </div>
         </div>
         <div className="flex gap-2">
-          <button onClick={() => setShowTutorial(true)} className="p-2 bg-slate-800 rounded-full hover:bg-slate-700 transition-colors"><Info size={20} /></button>
-          <button onClick={() => initLevel(currentLevelNumber)} className="p-2 bg-slate-800 rounded-full hover:bg-slate-700 transition-colors"><RotateCcw size={20} /></button>
+          <button onClick={() => setShowTutorial(true)} className="p-2 bg-blue-500 rounded-full shadow-md border border-blue-400 hover:bg-blue-400 transition-colors"><Info size={20} className="text-white" /></button>
+          <button onClick={() => initLevel(currentLevelNumber)} className="p-2 bg-slate-600 rounded-full shadow-md border border-slate-500 hover:bg-slate-500 transition-colors"><RotateCcw size={20} className="text-white" /></button>
         </div>
       </header>
 
-      <div className="flex-1 flex items-center justify-center w-full mb-6">
-        <div className="relative bg-slate-900/50 p-4 rounded-3xl border border-white/5 shadow-2xl overflow-hidden">
+      <div className="flex-1 flex flex-col items-center w-full max-w-md">
+        {/* Main Grid Area */}
+        <div className="relative bg-[#2d3748] p-4 rounded-[2rem] border-4 border-slate-600 shadow-2xl overflow-hidden w-full flex items-center justify-center mb-4">
           <canvas ref={canvasRef} width={level.cols * (CELL_SIZE + GRID_GAP) - GRID_GAP} height={level.rows * (CELL_SIZE + GRID_GAP) - GRID_GAP} className="touch-none" />
 
           <AnimatePresence>
             {status === 'won' && (
-              <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm flex flex-col items-center justify-center text-center p-6">
+              <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="absolute inset-0 bg-slate-900/80 backdrop-blur-sm flex flex-col items-center justify-center text-center p-6 z-10">
                 <motion.div initial={{ y: 20 }} animate={{ y: 0 }} className="bg-slate-800 p-8 rounded-3xl border border-emerald-500/30 shadow-2xl">
                   <div className="w-20 h-20 bg-emerald-500/20 rounded-full flex items-center justify-center mx-auto mb-4"><Trophy className="text-emerald-500" size={40} /></div>
                   <h2 className="text-3xl font-bold mb-2 text-white">Level Clear!</h2>
                   <p className="text-slate-400 mb-8">The Queen has reached her destination.</p>
-                  <button onClick={nextLevel} className="w-full py-4 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95">NEXT LEVEL <ChevronRight size={20} /></button>
+                  <button onClick={nextLevel} className="w-full py-4 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 shadow-lg">NEXT LEVEL <ChevronRight size={20} /></button>
                 </motion.div>
               </motion.div>
             )}
             {status === 'lost' && (
-              <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm flex flex-col items-center justify-center text-center p-6">
+              <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="absolute inset-0 bg-slate-900/80 backdrop-blur-sm flex flex-col items-center justify-center text-center p-6 z-10">
                 <motion.div initial={{ y: 20 }} animate={{ y: 0 }} className="bg-slate-800 p-8 rounded-3xl border border-red-500/30 shadow-2xl">
                   <div className="w-20 h-20 bg-red-500/20 rounded-full flex items-center justify-center mx-auto mb-4"><XCircle className="text-red-500" size={40} /></div>
                   <h2 className="text-3xl font-bold mb-2 text-white">Game Over</h2>
                   <p className="text-slate-400 mb-8 text-sm">{lossReason}</p>
-                  <button onClick={() => initLevel(currentLevelNumber)} className="w-full py-4 bg-red-500 hover:bg-red-400 text-white font-bold rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95"><RotateCcw size={20} /> TRY AGAIN</button>
+                  <button onClick={() => initLevel(currentLevelNumber)} className="w-full py-4 bg-red-500 hover:bg-red-400 text-white font-bold rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 shadow-lg"><RotateCcw size={20} /> TRY AGAIN</button>
                 </motion.div>
               </motion.div>
             )}
           </AnimatePresence>
         </div>
-      </div>
 
-      <div className="w-full max-w-md flex gap-4 mb-6">
-        <div className="flex-1 flex flex-col gap-2">
-          <p className="text-[10px] text-slate-500 uppercase font-bold tracking-widest">Queues</p>
-          <div className="flex gap-2">
-            {queues.map((queue, qIdx) => (
-              <div key={qIdx} className="flex-1 flex flex-col gap-1 bg-slate-900/50 p-1.5 rounded-xl border border-white/5">
-                {queue.slice(0, 3).map((blob, bIdx) => (
-                  <motion.button
-                    key={bIdx}
-                    whileTap={bIdx === 0 ? { scale: 0.95 } : {}}
-                    onClick={() => bIdx === 0 && handleQueueClick(qIdx)}
-                    disabled={bIdx !== 0 || status !== 'selecting'}
-                    className={`w-full aspect-square rounded-lg flex items-center justify-center transition-all ${
-                      bIdx === 0 ? 'shadow-lg cursor-pointer' : 'opacity-20 grayscale scale-90'
-                    }`}
-                    style={{ backgroundColor: blob.color }}
-                  >
-                    <span className="text-white font-black text-sm">{blob.digit}</span>
-                  </motion.button>
-                ))}
-                {queue.length === 0 && <div className="w-full aspect-square rounded-lg border border-dashed border-slate-800 flex items-center justify-center text-[8px] text-slate-700">EMPTY</div>}
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="w-24 flex flex-col gap-2">
-          <p className="text-[10px] text-slate-500 uppercase font-bold tracking-widest">Waiting</p>
-          <div className="flex-1 grid grid-cols-1 gap-1 bg-slate-900/50 p-1.5 rounded-xl border border-white/5">
+        {/* Waiting Area (Directly under the grid) */}
+        <div className="w-full flex justify-center mb-6">
+           <div className="flex gap-2">
             {Array.from({ length: MAX_WAITING_SLOTS }).map((_, idx) => {
               const blob = waitingSlots[idx];
               const queuesEmpty = queues.every(q => q.length === 0);
@@ -493,49 +494,79 @@ export default function App() {
                   whileTap={isAvailable ? { scale: 0.95 } : {}}
                   onClick={() => isAvailable && handleWaitingSlotClick(idx)}
                   disabled={!isAvailable}
-                  className={`w-full h-8 rounded-md bg-slate-950/50 border border-white/5 flex items-center justify-center overflow-hidden transition-all ${
-                    isAvailable ? 'cursor-pointer ring-1 ring-blue-500/50 shadow-lg shadow-blue-500/20' : 'cursor-default'
+                  className={`w-14 h-14 rounded-2xl bg-[#2d3748] border-b-4 border-slate-700 shadow-inner flex items-center justify-center overflow-hidden transition-all ${
+                    isAvailable ? 'cursor-pointer ring-2 ring-blue-500 hover:brightness-110' : 'cursor-default'
                   }`}
                 >
-                  {blob && (
+                  {blob ? (
                     <motion.div 
-                      initial={{ scale: 0 }} 
-                      animate={{ scale: 1 }} 
+                      initial={{ scale: 0, y: -20 }} 
+                      animate={{ scale: 1, y: 0 }} 
                       className={`w-full h-full flex items-center justify-center ${!queuesEmpty ? 'opacity-40 grayscale' : ''}`} 
-                      style={{ backgroundColor: blob.color }}
+                      style={{ backgroundColor: blob.color, boxShadow: `inset 0 -4px 0 0 rgba(0,0,0,0.2)` }}
                     >
-                      <span className="text-white font-bold text-[10px]">{blob.digit}</span>
+                      <span className="text-white font-black text-lg drop-shadow-md">{blob.digit}</span>
                     </motion.div>
+                  ) : (
+                    <div className="w-full h-full bg-[#1a202c]/50 rounded-xl m-1 flex items-center justify-center shadow-inner"></div>
                   )}
                 </motion.button>
               );
             })}
           </div>
         </div>
+
+        {/* Queues Area */}
+        <div className="w-full flex gap-3 justify-center flex-wrap">
+          {queues.map((queue, qIdx) => (
+            <div key={qIdx} className="flex flex-col gap-2 items-center">
+              {queue.slice(0, 4).map((blob, bIdx) => (
+                <motion.button
+                  key={bIdx}
+                  whileTap={bIdx === 0 ? { scale: 0.95 } : {}}
+                  onClick={() => bIdx === 0 && handleQueueClick(qIdx)}
+                  disabled={bIdx !== 0 || status !== 'selecting'}
+                  className={`w-14 h-16 rounded-2xl flex items-center justify-center transition-all ${
+                    bIdx === 0 ? 'shadow-lg cursor-pointer border-b-4 hover:brightness-110' : 'opacity-60 scale-90 border-b-2 pointer-events-none'
+                  }`}
+                  style={{ 
+                    backgroundColor: blob.color, 
+                    borderColor: 'rgba(0,0,0,0.3)',
+                    zIndex: 10 - bIdx 
+                  }}
+                >
+                  <span className="text-white font-black text-xl drop-shadow-md">{blob.digit}</span>
+                </motion.button>
+              ))}
+              {queue.length === 0 && (
+                <div className="w-14 h-16 rounded-2xl border-2 border-dashed border-slate-600 bg-slate-700/20 flex items-center justify-center"></div>
+              )}
+            </div>
+          ))}
+        </div>
       </div>
 
-      <footer className="mt-auto w-full max-w-md py-6 text-center">
-        <p className="text-xs text-slate-500 uppercase tracking-widest">
-          {status === 'selecting' ? "Select a blob to carve the path" : "Processing..."}
+      <footer className="mt-4 w-full max-w-md py-2 text-center">
+        <p className="text-sm text-slate-300 font-medium">
+          {status === 'selecting' ? "Tap a blob to carve the path" : "Processing..."}
         </p>
       </footer>
 
       <AnimatePresence>
         {showTutorial && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-6">
-            <motion.div initial={{ scale: 0.9, y: 20 }} animate={{ scale: 1, y: 0 }} className="max-w-sm bg-slate-900 border border-white/10 p-8 rounded-[2rem] shadow-2xl">
-              <div className="w-16 h-16 bg-blue-500/20 rounded-2xl flex items-center justify-center mb-6"><Play className="text-blue-500 fill-blue-500" size={32} /></div>
-              <h2 className="text-2xl font-bold mb-4">Procedural Worlds!</h2>
-              <p className="text-slate-400 text-sm mb-6">Every level is now randomly generated and guaranteed to be solvable. As you progress, the worlds get larger and more complex.</p>
-              <ul className="space-y-4 text-slate-400 text-sm mb-8">
-                <li className="flex gap-3"><span className="text-blue-500 font-bold">AUTO-PATH:</span>Blobs move automatically! Priority: Up &gt; Left &gt; Right &gt; Down.</li>
-                <li className="flex gap-3"><span className="text-blue-500 font-bold">REDEPLOY:</span>Stuck blobs go to the <b>Waiting Area</b>. Once your main queues are empty, you can reuse them!</li>
-                <li className="flex gap-3"><span className="text-blue-500 font-bold">Lvl 1-5:</span>Small grids, 2 colors.</li>
-                <li className="flex gap-3"><span className="text-blue-500 font-bold">Lvl 6-15:</span>3 colors, forks appear.</li>
-                <li className="flex gap-3"><span className="text-blue-500 font-bold">Lvl 16-30:</span>4 colors, complex branches.</li>
-                <li className="flex gap-3"><span className="text-blue-500 font-bold">Lvl 30+:</span>Massive grids, 5 colors.</li>
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-50 bg-slate-900/90 backdrop-blur-md flex items-center justify-center p-6">
+            <motion.div initial={{ scale: 0.9, y: 20 }} animate={{ scale: 1, y: 0 }} className="max-w-sm bg-[#2d3748] border-2 border-slate-600 p-8 rounded-[2rem] shadow-2xl">
+              <div className="w-16 h-16 bg-blue-500 rounded-2xl flex items-center justify-center mb-6 shadow-lg border-b-4 border-blue-700"><Play className="text-white fill-white" size={32} /></div>
+              <h2 className="text-2xl font-bold mb-4 text-white drop-shadow-md">Procedural Worlds!</h2>
+              <p className="text-slate-300 text-sm mb-6">Every level is now randomly generated and guaranteed to be solvable. As you progress, the worlds get larger and more complex.</p>
+              <ul className="space-y-4 text-slate-300 text-sm mb-8">
+                <li className="flex gap-3"><span className="text-blue-400 font-bold">AUTO-PATH:</span>Blobs move automatically! Priority: Up &gt; Right &gt; Left &gt; Down.</li>
+                <li className="flex gap-3"><span className="text-blue-400 font-bold">REDEPLOY:</span>Stuck blobs go to the <b>Waiting Area</b> under the board. Once your main queues are empty, you can reuse them!</li>
+                <li className="flex gap-3"><span className="text-blue-400 font-bold">Lvl 1-5:</span>Small grids, 2 colors.</li>
+                <li className="flex gap-3"><span className="text-blue-400 font-bold">Lvl 6-15:</span>3 colors, forks appear.</li>
+                <li className="flex gap-3"><span className="text-blue-400 font-bold">Lvl 16-30:</span>4 colors, complex branches.</li>
               </ul>
-              <button onClick={() => setShowTutorial(false)} className="w-full py-4 bg-white text-slate-950 font-bold rounded-2xl transition-all active:scale-95">START ADVENTURE</button>
+              <button onClick={() => setShowTutorial(false)} className="w-full py-4 bg-blue-500 text-white font-bold rounded-2xl transition-all active:scale-95 shadow-lg border-b-4 border-blue-700 hover:bg-blue-400">START ADVENTURE</button>
             </motion.div>
           </motion.div>
         )}
@@ -543,12 +574,12 @@ export default function App() {
 
       <AnimatePresence>
         {gameComplete && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="fixed inset-0 z-[60] bg-slate-950 flex items-center justify-center p-6">
-            <motion.div initial={{ scale: 0.8, y: 20 }} animate={{ scale: 1, y: 0 }} className="text-center">
-              <div className="w-32 h-32 bg-amber-500/20 rounded-full flex items-center justify-center mx-auto mb-8 animate-bounce"><Trophy className="text-amber-500" size={64} /></div>
-              <h2 className="text-5xl font-black mb-4 text-white tracking-tighter">CONGRATULATIONS!</h2>
-              <p className="text-slate-400 text-lg mb-12">You've completed all levels and saved the Queen!</p>
-              <button onClick={() => { setGameComplete(false); setCurrentLevelNumber(1); }} className="px-12 py-4 bg-white text-slate-950 font-bold rounded-2xl hover:bg-slate-200 transition-all active:scale-95">PLAY AGAIN</button>
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="fixed inset-0 z-[60] bg-slate-900/90 backdrop-blur-sm flex items-center justify-center p-6">
+            <motion.div initial={{ scale: 0.8, y: 20 }} animate={{ scale: 1, y: 0 }} className="text-center bg-[#2d3748] p-10 rounded-[2rem] border-2 border-amber-500/50 shadow-2xl">
+              <div className="w-32 h-32 bg-amber-500 rounded-full flex items-center justify-center mx-auto mb-8 animate-bounce shadow-xl border-b-8 border-amber-700"><Trophy className="text-white" size={64} /></div>
+              <h2 className="text-5xl font-black mb-4 text-white tracking-tighter drop-shadow-lg">CONGRATULATIONS!</h2>
+              <p className="text-slate-300 text-lg mb-12">You've completed all levels and saved the Queen!</p>
+              <button onClick={() => { setGameComplete(false); setCurrentLevelNumber(1); }} className="px-12 py-4 bg-amber-500 text-white font-black rounded-2xl hover:bg-amber-400 transition-all active:scale-95 shadow-xl border-b-4 border-amber-700 text-xl">PLAY AGAIN</button>
             </motion.div>
           </motion.div>
         )}
