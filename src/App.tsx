@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Tile, TileState, Level, GameStatus, Blob, GameMode } from './types';
 import { generateLevel } from './generator';
 import { motion, AnimatePresence } from 'motion/react';
-import { Trophy, RotateCcw, ChevronRight, Play, Info, ArrowUp, XCircle, Star, Sparkles } from 'lucide-react';
+import { Trophy, RotateCcw, ChevronRight, Play, Info, ArrowUp, XCircle, Star, Sparkles, ArrowLeft } from 'lucide-react';
 
 const CELL_SIZE = 50;
 const GRID_GAP = 4;
@@ -51,7 +51,7 @@ const AntSVG = ({ color, digit, className = "", scale = 1, rotation = 0 }: { col
 
     return (
         <div className={`relative flex items-center justify-center ${className}`} style={{ transform: `scale(${scale}) rotate(${rotation}deg)`, transformOrigin: 'center' }}>
-            <svg width="46" height="60" viewBox="0 0 100 120" xmlns="http://www.w3.org/2000/svg" style={{filter: 'drop-shadow(0px 3px 2px rgba(0,0,0,0.4))'}}>
+            <svg width="46" height="60" viewBox="0 0 100 120" xmlns="http://www.w3.org/2000/svg" style={{filter: 'drop-shadow(0px 3px 2px rgba(0,0,0,0.2))'}}>
                 <ellipse cx="50" cy="82" rx="35" ry="32" fill={color} stroke={outlineColor} strokeWidth="4"/>
                 <path d="M 20 80 Q 50 95 80 80" stroke={darkColor} strokeWidth="3" fill="none" strokeLinecap="round"/>
                 <path d="M 25 96 Q 50 108 75 96" stroke={darkColor} strokeWidth="3" fill="none" strokeLinecap="round"/>
@@ -60,7 +60,7 @@ const AntSVG = ({ color, digit, className = "", scale = 1, rotation = 0 }: { col
                 <ellipse cx="50" cy="22" rx="16" ry="8" fill={lightColor} opacity="0.6"/>
             </svg>
             <div className="absolute inset-0 flex items-center justify-center z-10" style={{ transform: `rotate(${-rotation}deg)`, top: '4px' }}>
-                <span className="text-white font-black text-[26px] drop-shadow-[0_2px_1px_rgba(0,0,0,0.8)]" style={{ WebkitTextStroke: '2px black', letterSpacing: '-1px' }}>
+                <span className="text-white font-black text-[26px] drop-shadow-[0_2px_1px_rgba(0,0,0,0.4)]" style={{ WebkitTextStroke: '2px black', letterSpacing: '-1px' }}>
                     {digit}
                 </span>
             </div>
@@ -173,6 +173,35 @@ export default function App() {
 
   const initLevel = useCallback((lvlNum: number) => {
     const l = generateLevel(lvlNum, Date.now() + lvlNum, gameMode === 'clear');
+    
+    // ART STYLE OVERRIDE: Soft pastel palette matching the reference screenshot
+    const pastelPalette = ['#4ade80', '#f472b6', '#fbbf24', '#60a5fa', '#a855f7', '#2dd4bf'];
+    const colorMap = new Map<string, string>();
+    let paletteIdx = 0;
+
+    if (l.gridColors) {
+      for (let r = 0; r < l.rows; r++) {
+        for (let c = 0; c < l.cols; c++) {
+          const oldColor = l.gridColors[r][c];
+          if (!colorMap.has(oldColor)) {
+            colorMap.set(oldColor, pastelPalette[paletteIdx % pastelPalette.length]);
+            paletteIdx++;
+          }
+          l.gridColors[r][c] = colorMap.get(oldColor)!;
+        }
+      }
+    }
+
+    l.queues.forEach(q => {
+      q.forEach(blob => {
+        if (!colorMap.has(blob.color)) {
+          colorMap.set(blob.color, pastelPalette[paletteIdx % pastelPalette.length]);
+          paletteIdx++;
+        }
+        blob.color = colorMap.get(blob.color)!;
+      });
+    });
+
     setLevel(l);
     const newGrid: Tile[][] = [];
     let tStars = 0;
@@ -876,17 +905,27 @@ export default function App() {
         rowTiles.forEach((tile, c) => {
           const px = c * (CELL_SIZE + GRID_GAP);
           const py = r * (CELL_SIZE + GRID_GAP);
+          const radius = 12; // matching the soft pastel rounded look
 
-          if (tile.state === 'colored') { ctx.fillStyle = tile.color; } else { ctx.fillStyle = '#cbd5e1'; }
-          ctx.beginPath(); ctx.roundRect(px, py, CELL_SIZE, CELL_SIZE, 8); ctx.fill();
-          ctx.strokeStyle = 'rgba(0,0,0,0.1)'; ctx.stroke();
+          if (tile.state === 'colored') { 
+              ctx.fillStyle = tile.color; 
+              ctx.beginPath(); ctx.roundRect(px, py, CELL_SIZE, CELL_SIZE, radius); ctx.fill();
+              
+              // Top highlight for the soft jelly look
+              ctx.fillStyle = 'rgba(255,255,255,0.2)';
+              ctx.beginPath(); ctx.roundRect(px, py, CELL_SIZE, CELL_SIZE/2, {tl: radius, tr: radius, bl: 0, br: 0}); ctx.fill();
+          } else { 
+              // Soft pastel blue for empty path matching background
+              ctx.fillStyle = '#dbeafe'; 
+              ctx.beginPath(); ctx.roundRect(px, py, CELL_SIZE, CELL_SIZE, radius); ctx.fill();
+          }
 
           if (gameMode !== 'clear' && r === 0 && c === level.queenCol) {
               const cx = px + CELL_SIZE / 2; 
               const cy = py + CELL_SIZE / 2;
               
               ctx.fillStyle = 'rgba(251, 191, 36, 0.3)'; 
-              ctx.beginPath(); ctx.roundRect(px, py, CELL_SIZE, CELL_SIZE, 8); ctx.fill();
+              ctx.beginPath(); ctx.roundRect(px, py, CELL_SIZE, CELL_SIZE, radius); ctx.fill();
               
               ctx.fillStyle = '#fbbf24'; 
               ctx.font = '24px Arial';
@@ -896,7 +935,7 @@ export default function App() {
           }
 
           if (status === 'selecting_column' && r === level.rows - 1 && gameMode !== 'clear') {
-              ctx.fillStyle = 'rgba(255, 255, 255, 0.2)'; ctx.fill();
+              ctx.fillStyle = 'rgba(255, 255, 255, 0.4)'; ctx.fill();
               ctx.strokeStyle = '#60a5fa'; ctx.lineWidth = 2; ctx.stroke();
               ctx.fillStyle = 'white'; ctx.beginPath();
               const arrowY = py + CELL_SIZE/2 + (Math.sin(Date.now() / 200) * 3);
@@ -945,23 +984,23 @@ export default function App() {
 
   if (status === 'start_screen') {
     return (
-      <div className="min-h-screen bg-[#4a5568] text-slate-100 font-sans flex flex-col items-center justify-center p-4 select-none">
-        <h1 className="text-5xl font-black mb-8 text-white drop-shadow-lg tracking-tighter">ANT DROP</h1>
+      <div className="min-h-screen bg-[#eff6ff] text-slate-800 font-sans flex flex-col items-center justify-center p-4 select-none">
+        <h1 className="text-5xl font-black mb-8 text-blue-900 drop-shadow-sm tracking-tighter">ANT DROP</h1>
         <div className="flex flex-col gap-4 w-full max-w-sm">
           <button 
             onClick={() => { setGameMode('path'); setStatus('selecting_blob'); initLevel(1); setShowTutorial(true); }}
-            className="bg-blue-500 hover:bg-blue-400 py-4 rounded-2xl font-bold text-xl shadow-lg border-b-4 border-blue-700 transition-all active:scale-95 text-white flex flex-col items-center justify-center gap-1"
+            className="bg-blue-400 hover:bg-blue-500 py-4 rounded-2xl font-bold text-xl shadow-lg border-b-4 border-blue-500 transition-all active:scale-95 text-white flex flex-col items-center justify-center gap-1"
           >
             <span>PATH MODE</span>
-            <span className="text-xs font-normal text-blue-100">Rescue the Queen & Get Stars</span>
+            <span className="text-xs font-normal text-blue-50">Rescue the Queen & Get Stars</span>
           </button>
           
           <button 
              onClick={() => { setGameMode('clear'); setStatus('selecting_blob'); initLevel(1); setShowTutorial(false); }}
-             className="bg-amber-500 hover:bg-amber-400 py-4 rounded-2xl font-bold text-xl shadow-lg border-b-4 border-amber-700 transition-all active:scale-95 text-white flex flex-col items-center justify-center gap-1"
+             className="bg-pink-400 hover:bg-pink-500 py-4 rounded-2xl font-bold text-xl shadow-lg border-b-4 border-pink-500 transition-all active:scale-95 text-white flex flex-col items-center justify-center gap-1"
           >
             <span>CLEAR MODE</span>
-             <span className="text-xs font-normal text-amber-100">Clear all colored tiles</span>
+             <span className="text-xs font-normal text-pink-50">Clear all colored tiles</span>
           </button>
         </div>
       </div>
@@ -971,21 +1010,24 @@ export default function App() {
   if (!level) return null;
 
   return (
-    <div className="min-h-screen bg-[#4a5568] text-slate-100 font-sans flex flex-col items-center p-4 select-none overflow-hidden" ref={gridContainerRef}>
-      <header className="w-full max-w-md flex justify-between items-center mb-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tighter text-white uppercase drop-shadow-md flex items-center gap-2">
-            {gameMode === 'clear' ? 'CLEAR DROP' : 'PATH DROP'}
-            {gameMode === 'path' && <span className="flex items-center text-amber-400 text-lg bg-slate-800 px-2 rounded-full border border-slate-600"><Star size={16} className="fill-amber-400 mr-1"/>{collectedStars}/{totalStars}</span>}
-          </h1>
-          <div className="bg-blue-500 rounded-full px-4 py-1 inline-block mt-1 shadow-inner border border-blue-400">
-             <p className="text-xs text-white uppercase font-bold tracking-widest">Level {currentLevelNumber}</p>
-          </div>
-        </div>
-        <div className="flex gap-2">
-          {gameMode === 'path' && <button onClick={() => setShowTutorial(true)} className="p-2 bg-blue-500 rounded-full shadow-md border border-blue-400 hover:bg-blue-400 transition-colors"><Info size={20} className="text-white" /></button>}
-          <button onClick={() => initLevel(currentLevelNumber)} className="p-2 bg-slate-600 rounded-full shadow-md border border-slate-500 hover:bg-slate-500 transition-colors"><RotateCcw size={20} className="text-white" /></button>
-          <button onClick={() => setStatus('start_screen')} className="p-2 bg-slate-600 rounded-full shadow-md border border-slate-500 hover:bg-slate-500 transition-colors text-xs font-bold text-white uppercase tracking-wider">Menu</button>
+    <div className="min-h-screen bg-[#eff6ff] text-slate-800 font-sans flex flex-col items-center p-4 select-none overflow-hidden" ref={gridContainerRef}>
+      
+      <header className="w-full max-w-md flex justify-between items-center mb-6 mt-2">
+        <button onClick={() => setStatus('start_screen')} className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-sm text-slate-600 hover:bg-slate-50 transition-colors">
+            <ArrowLeft size={20} />
+        </button>
+        
+        <h1 className="text-xl font-black text-slate-800 tracking-tight">Level {currentLevelNumber}</h1>
+
+        <div className="flex items-center gap-2">
+           {gameMode === 'path' && (
+             <div className="bg-white rounded-full px-3 py-1.5 shadow-sm flex items-center gap-1.5 text-sm font-bold text-slate-700">
+                 <Star className="fill-amber-400 text-amber-400" size={16} /> {collectedStars} <span className="text-xs text-slate-400 font-normal">/ {totalStars}</span>
+             </div>
+           )}
+           <button onClick={() => initLevel(currentLevelNumber)} className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-sm text-blue-500 hover:bg-blue-50 transition-colors">
+               <RotateCcw size={18} />
+           </button>
         </div>
       </header>
 
@@ -1007,8 +1049,9 @@ export default function App() {
         </div>
       )}
 
-      <div className="flex-1 flex flex-col items-center w-full max-w-md">
-        <div className="relative bg-[#2d3748] p-4 rounded-t-[2rem] rounded-b-lg border-4 border-b-0 border-slate-600 shadow-2xl w-full flex flex-col items-center justify-center z-0">
+      <div className="flex-1 flex flex-col items-center w-full max-w-md justify-center">
+        
+        <div className="relative w-full flex flex-col items-center justify-center z-0 pt-4 mb-4">
           <canvas 
               ref={canvasRef} 
               width={level?.cols ? level.cols * (CELL_SIZE + GRID_GAP) - GRID_GAP : 0} 
@@ -1020,118 +1063,121 @@ export default function App() {
 
           <AnimatePresence>
             {status === 'won' && (
-              <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="absolute inset-0 bg-slate-900/80 backdrop-blur-sm flex flex-col items-center justify-center text-center p-6 z-20 rounded-t-[1.5rem]">
-                <motion.div initial={{ y: 20 }} animate={{ y: 0 }} className="bg-slate-800 p-8 rounded-3xl border border-emerald-500/30 shadow-2xl">
-                  <div className="w-20 h-20 bg-emerald-500/20 rounded-full flex items-center justify-center mx-auto mb-4"><Trophy className="text-emerald-500" size={40} /></div>
-                  <h2 className="text-3xl font-bold mb-2 text-white">Level Clear!</h2>
-                  <p className="text-slate-400 mb-8">{gameMode === 'clear' ? 'You cleared the board!' : 'You created a path and collected all stars.'}</p>
-                  <button onClick={nextLevel} className="w-full py-4 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 shadow-lg">NEXT LEVEL <ChevronRight size={20} /></button>
+              <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="absolute inset-0 bg-white/80 backdrop-blur-sm flex flex-col items-center justify-center text-center p-6 z-20 rounded-3xl">
+                <motion.div initial={{ y: 20 }} animate={{ y: 0 }} className="bg-white p-8 rounded-3xl border border-slate-100 shadow-xl w-full">
+                  <div className="w-20 h-20 bg-emerald-100 rounded-full flex items-center justify-center mx-auto mb-4"><Trophy className="text-emerald-500" size={40} /></div>
+                  <h2 className="text-3xl font-black mb-2 text-slate-800">Level Clear!</h2>
+                  <p className="text-slate-500 mb-8">{gameMode === 'clear' ? 'You cleared the board!' : 'You created a path and collected all stars.'}</p>
+                  <button onClick={nextLevel} className="w-full py-4 bg-blue-500 hover:bg-blue-400 text-white font-bold rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 shadow-md">NEXT LEVEL <ChevronRight size={20} /></button>
                 </motion.div>
               </motion.div>
             )}
             {status === 'lost' && (
-              <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="absolute inset-0 bg-slate-900/80 backdrop-blur-sm flex flex-col items-center justify-center text-center p-6 z-20 rounded-t-[1.5rem]">
-                <motion.div initial={{ y: 20 }} animate={{ y: 0 }} className="bg-slate-800 p-8 rounded-3xl border border-red-500/30 shadow-2xl">
-                  <div className="w-20 h-20 bg-red-500/20 rounded-full flex items-center justify-center mx-auto mb-4"><XCircle className="text-red-500" size={40} /></div>
-                  <h2 className="text-3xl font-bold mb-2 text-white">Game Over</h2>
-                  <p className="text-slate-400 mb-8 text-sm">{lossReason}</p>
-                  <button onClick={() => initLevel(currentLevelNumber)} className="w-full py-4 bg-red-500 hover:bg-red-400 text-white font-bold rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 shadow-lg"><RotateCcw size={20} /> TRY AGAIN</button>
+              <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="absolute inset-0 bg-white/80 backdrop-blur-sm flex flex-col items-center justify-center text-center p-6 z-20 rounded-3xl">
+                <motion.div initial={{ y: 20 }} animate={{ y: 0 }} className="bg-white p-8 rounded-3xl border border-slate-100 shadow-xl w-full">
+                  <div className="w-20 h-20 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4"><XCircle className="text-red-500" size={40} /></div>
+                  <h2 className="text-3xl font-black mb-2 text-slate-800">Game Over</h2>
+                  <p className="text-slate-500 mb-8 text-sm">{lossReason}</p>
+                  <button onClick={() => initLevel(currentLevelNumber)} className="w-full py-4 bg-red-500 hover:bg-red-400 text-white font-bold rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 shadow-md"><RotateCcw size={20} /> TRY AGAIN</button>
                 </motion.div>
               </motion.div>
             )}
           </AnimatePresence>
         </div>
 
-        <div className="w-full bg-[#2d3748] p-4 rounded-b-[2rem] border-4 border-t-0 border-slate-600 shadow-2xl flex justify-center mb-6 z-0 relative">
-           <div className="flex gap-[4px]" style={{ width: level?.cols ? level.cols * (CELL_SIZE + GRID_GAP) - GRID_GAP : 0 }}>
-            {Array.from({ length: level?.cols || 5 }).map((_, idx) => {
-              const blob = waitingSlots[idx];
-              const isSelected = selectedBlob?.source === 'waiting' && selectedBlob.index === idx;
-              const isJumping = jumpAnim && jumpAnim.isBounce === false && selectedBlob?.source === 'waiting' && selectedBlob.index === idx && status === 'jumping';
+      </div>
 
-              return (
-                <div key={idx} className="flex flex-col items-center relative" style={{ width: CELL_SIZE }}>
-                    <motion.button
-                      ref={el => waitingRefs.current[idx] = el}
-                      whileTap={blob && !isJumping ? { scale: 0.95 } : {}}
-                      onClick={() => handleWaitingSlotSelect(idx)}
-                      disabled={!blob || (status !== 'selecting_blob' && status !== 'selecting_column')}
-                      className={`w-[50px] h-[50px] rounded-xl bg-[#1a202c] border-b-4 border-slate-700 shadow-inner flex items-center justify-center overflow-hidden transition-all ${
-                        blob && (status === 'selecting_blob' || status === 'selecting_column') ? 'cursor-pointer hover:brightness-110 ring-2 ring-slate-500' : 'cursor-default'
-                      } ${isSelected ? 'ring-4 ring-white scale-110 shadow-2xl z-20' : 'z-10'}`}
-                    >
-                      {blob && !isJumping ? (
-                         <AntSVG color={blob.color} digit={blob.digit} scale={0.65} />
-                      ) : (
-                        <div className="w-full h-full rounded-xl m-1 flex items-center justify-center shadow-inner bg-transparent"></div>
-                      )}
-                    </motion.button>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+      <div className="w-full max-w-md bg-white/60 backdrop-blur-md p-4 rounded-[2rem] shadow-sm border border-white flex justify-center mb-4 z-0 relative">
+         <div className="flex gap-[4px]" style={{ width: level?.cols ? level.cols * (CELL_SIZE + GRID_GAP) - GRID_GAP : 0 }}>
+          {Array.from({ length: level?.cols || 5 }).map((_, idx) => {
+            const blob = waitingSlots[idx];
+            const isSelected = selectedBlob?.source === 'waiting' && selectedBlob.index === idx;
+            const isJumping = jumpAnim && jumpAnim.isBounce === false && selectedBlob?.source === 'waiting' && selectedBlob.index === idx && status === 'jumping';
 
-        <div className="w-full flex gap-3 justify-center flex-wrap z-0 relative">
-          {queues.map((queue, qIdx) => {
-            const isSelected = selectedBlob?.source === 'queue' && selectedBlob.index === qIdx;
             return (
-              <div key={qIdx} className="flex flex-col gap-2 items-center">
-                {queue.slice(0, 4).map((blob, bIdx) => {
-                  const isJumping = bIdx === 0 && jumpAnim && selectedBlob?.source === 'queue' && selectedBlob.index === qIdx && status === 'jumping';
-
-                  return (
-                      <motion.button
-                        ref={el => { if(bIdx === 0) queueRefs.current[qIdx] = el }}
-                        key={bIdx}
-                        whileTap={bIdx === 0 && !isJumping ? { scale: 0.95 } : {}}
-                        onClick={() => bIdx === 0 && handleQueueClick(qIdx)}
-                        disabled={bIdx !== 0 || (status !== 'selecting_blob' && status !== 'selecting_column')}
-                        className={`w-14 h-16 rounded-2xl flex items-center justify-center transition-all overflow-hidden ${
-                          bIdx === 0 ? 'shadow-lg cursor-pointer border-b-4 hover:brightness-110' : 'opacity-60 scale-90 border-b-2 pointer-events-none'
-                        } ${bIdx === 0 && isSelected ? 'ring-4 ring-white scale-110 shadow-2xl z-20' : 'z-10'}`}
-                        style={{ 
-                          backgroundColor: '#1a202c', 
-                          borderColor: 'rgba(0,0,0,0.3)'
-                        }}
-                      >
-                        {!isJumping && <AntSVG color={blob.color} digit={blob.digit} scale={0.65} />}
-                      </motion.button>
-                  );
-                })}
-                {queue.length === 0 && (
-                  <div className="w-14 h-16 rounded-2xl border-2 border-dashed border-slate-600 bg-slate-700/20 flex items-center justify-center"></div>
-                )}
+              <div key={idx} className="flex flex-col items-center relative" style={{ width: CELL_SIZE }}>
+                  <motion.button
+                    ref={el => waitingRefs.current[idx] = el}
+                    whileTap={blob && !isJumping ? { scale: 0.95 } : {}}
+                    onClick={() => handleWaitingSlotSelect(idx)}
+                    disabled={!blob || (status !== 'selecting_blob' && status !== 'selecting_column')}
+                    className={`w-[50px] h-[50px] rounded-[16px] bg-slate-100 shadow-inner flex items-center justify-center overflow-hidden transition-all ${
+                      blob && (status === 'selecting_blob' || status === 'selecting_column') ? 'cursor-pointer hover:brightness-105 ring-2 ring-blue-300' : 'cursor-default'
+                    } ${isSelected ? 'ring-4 ring-blue-500 scale-110 shadow-lg z-20 bg-white' : 'z-10'}`}
+                  >
+                    {blob && !isJumping ? (
+                       <AntSVG color={blob.color} digit={blob.digit} scale={0.65} />
+                    ) : (
+                      <div className="w-full h-full rounded-xl m-1 flex items-center justify-center bg-transparent"></div>
+                    )}
+                  </motion.button>
               </div>
             );
           })}
         </div>
       </div>
 
+      <div className="w-full max-w-md bg-white/90 backdrop-blur-md p-4 rounded-[2rem] shadow-lg border border-white flex gap-3 justify-center flex-wrap z-0 relative">
+        {queues.map((queue, qIdx) => {
+          const isSelected = selectedBlob?.source === 'queue' && selectedBlob.index === qIdx;
+          return (
+            <div key={qIdx} className="flex flex-col gap-2 items-center">
+              {queue.slice(0, 4).map((blob, bIdx) => {
+                const isJumping = bIdx === 0 && jumpAnim && selectedBlob?.source === 'queue' && selectedBlob.index === qIdx && status === 'jumping';
+
+                return (
+                    <motion.button
+                      ref={el => { if(bIdx === 0) queueRefs.current[qIdx] = el }}
+                      key={bIdx}
+                      whileTap={bIdx === 0 && !isJumping ? { scale: 0.95 } : {}}
+                      onClick={() => bIdx === 0 && handleQueueClick(qIdx)}
+                      disabled={bIdx !== 0 || (status !== 'selecting_blob' && status !== 'selecting_column')}
+                      className={`w-14 h-16 rounded-[1.25rem] flex items-center justify-center transition-all overflow-hidden ${
+                        bIdx === 0 ? 'shadow-sm cursor-pointer hover:brightness-105' : 'opacity-60 scale-90 pointer-events-none border-0'
+                      } ${bIdx === 0 && isSelected ? 'ring-4 ring-blue-500 scale-110 shadow-xl z-20' : 'z-10'}`}
+                      style={{ 
+                        backgroundColor: bIdx === 0 ? 'white' : '#f8fafc', 
+                        borderColor: bIdx === 0 ? '#e2e8f0' : 'transparent',
+                        borderWidth: bIdx === 0 ? '2px' : '0px',
+                        borderBottomWidth: bIdx === 0 ? '4px' : '0px'
+                      }}
+                    >
+                      {!isJumping && <AntSVG color={blob.color} digit={blob.digit} scale={0.65} />}
+                    </motion.button>
+                );
+              })}
+              {queue.length === 0 && (
+                <div className="w-14 h-16 rounded-[1.25rem] border-2 border-dashed border-slate-200 bg-slate-50 flex items-center justify-center"></div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
       <footer className="mt-4 w-full max-w-md py-2 text-center">
-        <p className="text-sm text-slate-300 font-medium h-6">
+        <p className="text-sm text-slate-500 font-medium h-6">
           {status === 'selecting_blob' ? (gameMode === 'clear' ? "Tap an ant to clear its color" : "Select an ant to send up") : 
            status === 'selecting_column' ? "Tap a bottom tile to launch the ant" : 
            "Processing..."}
         </p>
         {status === 'selecting_column' && (
-            <button onClick={() => { setSelectedBlob(null); setStatus('selecting_blob'); }} className="mt-2 text-xs bg-slate-600 px-3 py-1 rounded-full text-slate-200">Cancel Selection</button>
+            <button onClick={() => { setSelectedBlob(null); setStatus('selecting_blob'); }} className="mt-2 text-xs bg-slate-200 px-3 py-1 rounded-full text-slate-600 font-bold">Cancel</button>
         )}
       </footer>
 
       <AnimatePresence>
         {showTutorial && gameMode === 'path' && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-50 bg-slate-900/90 backdrop-blur-md flex items-center justify-center p-6">
-            <motion.div initial={{ scale: 0.9, y: 20 }} animate={{ scale: 1, y: 0 }} className="max-w-sm bg-[#2d3748] border-2 border-slate-600 p-8 rounded-[2rem] shadow-2xl">
-              <div className="w-16 h-16 bg-blue-500 rounded-2xl flex items-center justify-center mb-6 shadow-lg border-b-4 border-blue-700"><ArrowUp className="text-white" size={32} /></div>
-              <h2 className="text-2xl font-bold mb-4 text-white drop-shadow-md">Path Drop Strategy</h2>
-              <p className="text-slate-300 text-sm mb-6">A new way to play! You now choose <span className="text-amber-400 font-bold">which column</span> to send your ants up into.</p>
-              <ul className="space-y-4 text-slate-300 text-sm mb-8">
-                <li className="flex gap-3"><span className="text-blue-400 font-bold">SEND UP:</span> Select an ant, then tap a tile on the BOTTOM ROW of the board to launch it up that column.</li>
-                <li className="flex gap-3"><span className="text-blue-400 font-bold">EAT:</span> Ants automatically eat paths in this priority: <br/><b>Up &gt; Right &gt; Left &gt; Down</b>.</li>
-                <li className="flex gap-3"><span className="text-amber-400 font-bold flex items-center gap-1"><Star size={14} className="fill-amber-400"/>STARS:</span> You MUST collect all stars on the board to win, as well as reaching the top to free the Queen.</li>
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-6">
+            <motion.div initial={{ scale: 0.9, y: 20 }} animate={{ scale: 1, y: 0 }} className="max-w-sm bg-white border border-slate-100 p-8 rounded-[2rem] shadow-2xl">
+              <div className="w-16 h-16 bg-blue-100 rounded-2xl flex items-center justify-center mb-6 shadow-sm"><ArrowUp className="text-blue-500" size={32} /></div>
+              <h2 className="text-2xl font-black mb-4 text-slate-800">Path Drop Strategy</h2>
+              <p className="text-slate-600 text-sm mb-6">A new way to play! You now choose <span className="text-amber-500 font-bold">which column</span> to send your ants up into.</p>
+              <ul className="space-y-4 text-slate-600 text-sm mb-8">
+                <li className="flex gap-3"><span className="text-blue-500 font-bold">SEND UP:</span> Select an ant, then tap a tile on the BOTTOM ROW of the board to launch it up that column.</li>
+                <li className="flex gap-3"><span className="text-blue-500 font-bold">EAT:</span> Ants automatically eat paths in this priority: <br/><b>Up &gt; Right &gt; Left &gt; Down</b>.</li>
+                <li className="flex gap-3"><span className="text-amber-500 font-bold flex items-center gap-1"><Star size={14} className="fill-amber-400"/>STARS:</span> You MUST collect all stars on the board to win, as well as reaching the top to free the Queen.</li>
               </ul>
-              <button onClick={() => setShowTutorial(false)} className="w-full py-4 bg-blue-500 text-white font-bold rounded-2xl transition-all active:scale-95 shadow-lg border-b-4 border-blue-700 hover:bg-blue-400">PLAY NOW</button>
+              <button onClick={() => setShowTutorial(false)} className="w-full py-4 bg-blue-500 text-white font-bold rounded-2xl transition-all active:scale-95 shadow-md">PLAY NOW</button>
             </motion.div>
           </motion.div>
         )}
