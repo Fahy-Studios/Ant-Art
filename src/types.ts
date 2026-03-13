@@ -5,6 +5,7 @@ export interface Tile {
   col: number;
   color: string;
   state: TileState;
+  hasStar: boolean;
 }
 
 export interface Blob {
@@ -18,6 +19,9 @@ export interface Level {
   cols: number;
   queues: Blob[][];
   gridColors?: string[][];
+  stars?: { row: number; col: number }[];
+  queenCol?: number; // Specify the column the queen is trapped in
 }
 
-export type GameStatus = 'selecting' | 'moving' | 'animating' | 'won' | 'lost';
+export type GameStatus = 'start_screen' | 'selecting_blob' | 'selecting_column' | 'moving' | 'animating' | 'won' | 'lost' | 'jumping';
+export type GameMode = 'path' | 'clear';
