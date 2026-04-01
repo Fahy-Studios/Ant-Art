@@ -1,0 +1,18 @@
+--- src/App.tsx
++++ src/App.tsx
+@@ -522,7 +522,14 @@
+             if (remainingColored) break;
+          }
+          if (remainingColored) {
+-            setStatus('lost'); setLossReason('Out of ants! Did not clear the board.'); playSound(110, 'sawtooth', 0.3);
++            if (currentLevelNumber === 4) {
++               setStatus('won');
++               playSound(523.25, 'square', 0.1);
++               setTimeout(() => playSound(659.25, 'square', 0.1), 100);
++               setTimeout(() => playSound(783.99, 'square', 0.2), 200);
++            } else {
++               setStatus('lost'); setLossReason('Out of ants! Did not clear the board.'); playSound(110, 'sawtooth', 0.3);
++            }
+          }
+       }
+     }
