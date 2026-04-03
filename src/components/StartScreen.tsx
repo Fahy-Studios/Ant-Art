@@ -15,7 +15,7 @@ export const StartScreen = ({ onStart, onContentCreator, currentLevel }: StartSc
   const [coins] = useState(1250);
 
   return (
-    <div className="min-h-screen bg-[#eff6ff] text-slate-800 font-sans flex flex-col p-6 select-none relative overflow-hidden">
+    <div className="fixed inset-0 bg-[#eff6ff] text-slate-800 font-sans flex flex-col p-6 pb-24 select-none relative overflow-hidden">
       {/* Top Section */}
       <div className="w-full flex justify-between items-center z-10 gap-3">
         {/* Profile */}

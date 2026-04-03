@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Tile, Level, GameStatus, Blob, ActiveBlob, JumpAnimation } from './types';
 import { generateLevel } from './generator';
 import { motion, AnimatePresence } from 'motion/react';
-import { RotateCcw, ArrowLeft, Star, List } from 'lucide-react';
+import { RotateCcw, ArrowLeft, Star, List, Lock } from 'lucide-react';
 import { CELL_SIZE, GRID_GAP, playSound, drawAntOnCanvas, MAX_WAITING_SLOTS } from './utils';
 import { AntSVG } from './components/AntSVG';
 import { GameOverlay } from './components/GameOverlay';
@@ -15,6 +15,15 @@ import { BottomNav } from './components/BottomNav';
 
 const MAX_SIMULTANEOUS_ANTS = 5;
 
+interface DyingTile {
+  id: string;
+  r: number;
+  c: number;
+  color: string;
+  startTime: number;
+  duration: number;
+}
+
 export default function App() {
   const [currentLevelNumber, setCurrentLevelNumber] = useState(1);
   const [level, setLevel] = useState<Level | null>(null);
@@ -25,11 +34,13 @@ export default function App() {
   const [selectedBlob, setSelectedBlob] = useState<{ source: 'queue' | 'waiting'; index: number; blob: Blob } | null>(null);
   const [activeBlobs, setActiveBlobs] = useState<ActiveBlob[]>([]);
   const [jumpAnims, setJumpAnims] = useState<JumpAnimation[]>([]);
+  const [dyingTiles, setDyingTiles] = useState<DyingTile[]>([]);
+  const [activeCounter, setActiveCounter] = useState(0);
   const [lossReason, setLossReason] = useState<string>('');
   
   // State for dynamic scaling to fit mobile screens
   const [scale, setScale] = useState(1);
-  const containerRef = useRef<HTMLDivElement>(null);
+    const containerRef = useRef<HTMLDivElement>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const queueRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -45,9 +56,8 @@ export default function App() {
     const updateScale = () => {
         if (!level || !containerRef.current) return;
         
-        const containerWidth = containerRef.current.clientWidth - 32; // 32px padding
-        // Leave some vertical room for queues and UI
-        const containerHeight = window.innerHeight * 0.45; // Adjusted slightly for bottom nav
+        const containerWidth = containerRef.current.clientWidth;
+        const containerHeight = containerRef.current.clientHeight;
 
         // Add 2 extra cells of padding (1 on each side) to the natural grid size so ants can walk around it
         const padding = 2 * (CELL_SIZE + GRID_GAP);
@@ -77,6 +87,7 @@ export default function App() {
     setCurrentLevelNumber(lvlNum); // Keep the high number for display but use modulo for generation if needed
 
     const l = generateLevel(actualLevelNum, actualLevelNum);
+    l.queues.forEach(q => q.forEach(b => { if (!b.id) b.id = crypto.randomUUID(); }));
     
     const pastelPalette = ['#4ade80', '#f472b6', '#fbbf24', '#60a5fa', '#a855f7'];
     const colorMap = new Map<string, string>();
@@ -133,6 +144,8 @@ export default function App() {
     setSelectedBlob(null);
     setActiveBlobs([]);
     setJumpAnims([]);
+    setDyingTiles([]);
+    setActiveCounter(0);
     setLossReason('');
     
     // Clear refs on reset
@@ -206,6 +219,12 @@ export default function App() {
       else el = waitingRefs.current[index];
       if (!el) return {x: 0, y: 0};
       const rect = el.getBoundingClientRect();
+      if (source === 'queue') {
+          // The el is the queue container. The first ant sits right at the top.
+          // Visual height of scale(0.75) ant is ~45px. Center is ~22px from top.
+          // Let's use 30px just to be safe.
+          return { x: rect.left + rect.width / 2, y: rect.top + 30 };
+      }
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   };
 
@@ -237,13 +256,13 @@ export default function App() {
   };
 
   const handleQueueClick = (queueIdx: number) => {
-    if (activeBlobs.filter(a => !a.isExiting).length + jumpAnims.length >= MAX_SIMULTANEOUS_ANTS) return;
+    if (activeCounter >= MAX_SIMULTANEOUS_ANTS) return;
     if (queues[queueIdx].length === 0) return;
     const blob = queues[queueIdx][0];
     
     const target = findNearestTarget(blob.color);
     if (target) {
-        startJumpAnim(blob, target.entryCol, level!.rows - 1, 'queue', queueIdx, false, target.c, target.r); 
+        startJumpAnim(blob, -1, level!.rows, 'queue', queueIdx, false, target.c, target.r); 
         setQueues(prev => { const next = [...prev]; next[queueIdx] = next[queueIdx].slice(1); return next; });
         playSound(440, 'square', 0.1);
     } else {
@@ -267,13 +286,13 @@ export default function App() {
   };
 
   const handleWaitingSlotSelect = (slotIdx: number) => {
-    if (activeBlobs.filter(a => !a.isExiting).length + jumpAnims.length >= MAX_SIMULTANEOUS_ANTS) return;
+    if (activeCounter >= MAX_SIMULTANEOUS_ANTS) return;
     if (!waitingSlots[slotIdx]) return;
     const blob = waitingSlots[slotIdx];
     
     const target = findNearestTarget(blob.color);
     if (target) { 
-        startJumpAnim(blob, target.entryCol, level!.rows - 1, 'waiting', slotIdx, false, target.c, target.r);
+        startJumpAnim(blob, -1, level!.rows, 'waiting', slotIdx, false, target.c, target.r);
         setWaitingSlots(prev => { const next = [...prev]; next[slotIdx] = undefined as any; return next; });
         reservedSlotsRef.current.delete(slotIdx); // Free up the reservation!
         playSound(440, 'square', 0.1);
@@ -315,24 +334,31 @@ export default function App() {
                   setWaitingSlots(ws => { const n = [...ws]; n[targetCol] = blob; return n; });
               } else {
                   // Going to the grid
-                  const landingTile = newGrid[targetRow][targetCol];
                   let newDigit = blob.digit;
-                  
                   let isEating = false;
-                  if (landingTile.state === 'colored' && landingTile.color === blob.color) {
-                      newGrid[targetRow] = [...newGrid[targetRow]]; // Create copy of row
-                      newGrid[targetRow][targetCol] = { ...landingTile, state: 'path' };
-                      gridMutated = true;
-                      newDigit -= 1;
-                      isEating = true;
-                      playSound(523, 'sine', 0.1);
+                  
+                  // If it's a new deployment jump, increment counter immediately!
+                  if (!isBounce) setActiveCounter(c => Math.min(c + 1, MAX_SIMULTANEOUS_ANTS));
+                  
+                  if (targetRow >= 0 && targetRow < level!.rows && targetCol >= 0 && targetCol < level!.cols) {
+                      const landingTile = newGrid[targetRow][targetCol];
+                      if (landingTile.state === 'colored' && landingTile.color === blob.color) {
+                          newGrid[targetRow] = [...newGrid[targetRow]]; // Create copy of row
+                          newGrid[targetRow][targetCol] = { ...landingTile, state: 'path' };
+                          gridMutated = true;
+                          newDigit -= 1;
+                          isEating = true;
+                          playSound(523, 'sine', 0.1);
+                          const newDt: DyingTile = { id: crypto.randomUUID(), r: targetRow, c: targetCol, color: landingTile.color, startTime: performance.now(), duration: 200 };
+                          setDyingTiles(prev => [...prev.filter(dt => performance.now() - dt.startTime < 1000), newDt]);
+                      }
                   }
 
                   setActiveBlobs(abs => [...abs, { 
                       id: crypto.randomUUID(), 
                       row: targetRow, col: targetCol, 
                       prevRow: targetRow, prevCol: targetCol, 
-                      startTime: performance.now(), duration: isEating ? 250 : 120, 
+                      startTime: performance.now(), duration: isEating ? 200 : 120, 
                       moveProgress: 1, color: blob.color, 
                       digit: newDigit, 
                       lastDir: 'up',
@@ -409,11 +435,25 @@ export default function App() {
       }
       
       if (digit <= 0) {
+        // Count removed because digit hit 0
+        setActiveCounter(c => Math.max(0, c - 1));
         // Start disappearing animation
         setActiveBlobs(prevAbs => prevAbs.map(a => a.id === id ? { ...a, isDisappearing: true, startTime: performance.now(), duration: 500, moveProgress: 0, prevRow: a.row, prevCol: a.col } : a));
       } else {
-        // Ant needs to exit to the waiting area! Wait until it reaches the corner to assign slot.
-        setActiveBlobs(prevAbs => prevAbs.map(a => a.id === id ? { ...a, isExiting: true, startTime: performance.now(), duration: 50, moveProgress: 0, prevRow: a.row, prevCol: a.col } : a));
+        // Reserve a slot NOW so we know the game is lost before waiting for the animation
+        let targetWaitingSlot = -1;
+        for(let i = 0; i < MAX_WAITING_SLOTS; i++) { 
+            if (!waitingSlots[i] && !reservedSlotsRef.current.has(i)) { 
+                targetWaitingSlot = i; break; 
+            } 
+        }
+        if (targetWaitingSlot !== -1) {
+            reservedSlotsRef.current.add(targetWaitingSlot);
+            setActiveBlobs(prevAbs => prevAbs.map(a => a.id === id ? { ...a, isExiting: true, targetWaitingSlot, startTime: performance.now(), duration: 50, moveProgress: 0, prevRow: a.row, prevCol: a.col } : a));
+        } else {
+            setStatus('lost'); setLossReason('Waiting area is full! No matching colors available.'); playSound(110, 'sawtooth', 0.3);
+            setActiveBlobs(prevAbs => prevAbs.map(a => a.id === id ? { ...a, isDisappearing: true, startTime: performance.now(), duration: 500, moveProgress: 0, prevRow: a.row, prevCol: a.col } : a));
+        }
       }
   }, [grid, level, waitingSlots, scale]);
 
@@ -443,33 +483,36 @@ export default function App() {
         let gridMutations = new Map<string, any>(); // To batch grid updates
 
         sortedThinkingAnts.forEach(ant => {
+            const now = performance.now();
+            // Calculate how many milliseconds past the end of the previous move we are
+            const overshot = now - (ant.startTime + ant.duration);
+            // Cap the carry-over time to 40ms to prevent huge jumps on lag spikes
+            const carryOver = Math.max(0, Math.min(overshot, 40)); 
+            const newStartTime = now - carryOver;
+
             const { id, row, col, color, digit, pathVisited, isExiting } = ant;
             if (digit <= 0 && !isExiting) { finishBlobMove(ant); return; }
             
             if (isExiting) {
-                // The destination point to jump from is bottom-left (row: level.rows, col: -1)
-                const DEST_ROW = level!.rows;
+                const DEST_ROW = level!.rows - 1;
                 const DEST_COL = -1;
 
-                if (row === DEST_ROW && col === DEST_COL) {
-                    // Reached the jump point! Now we assign the waiting slot.
-                    let targetWaitingSlot = -1;
-                    for(let i = 0; i < MAX_WAITING_SLOTS; i++) { 
-                        if(!waitingSlots[i] && !reservedSlotsRef.current.has(i)) { 
-                            targetWaitingSlot = i; break; 
-                        } 
-                    }
+                let currentPassedOut = ant.hasPassedOutPad;
+                if (row === level!.rows && col === level!.cols && !currentPassedOut) {
+                    // Counter decrement check: If it steps on the OUT pad, remove from active count
+                    setActiveCounter(c => Math.max(0, c - 1));
+                    currentPassedOut = true;
+                    
+                }
+
+                if (row === DEST_ROW && col === DEST_COL && currentPassedOut) {
+                    // Reached the jump point above IN pad! Now we bounce to the reserved slot.
+                    const targetWaitingSlot = ant.targetWaitingSlot !== undefined ? ant.targetWaitingSlot : -1;
                     
                     if (targetWaitingSlot !== -1) {
-                        reservedSlotsRef.current.add(targetWaitingSlot);
                         const startPos = getAbsoluteCellCenter(row, col);
                         const endPos = getAbsoluteElementCenter('waiting', targetWaitingSlot);
                         setJumpAnims(prev => [...prev, { id: crypto.randomUUID(), startX: startPos.x, startY: startPos.y, endX: endPos.x, endY: endPos.y, startTime: performance.now(), duration: 500, progress: 0, blob: { color, digit }, targetCol: targetWaitingSlot, targetRow: -1, isBounce: true, finalTargetCol: -1, finalTargetRow: -1 }]);
-                    } else {
-                        // Uh oh, reached the end but the waiting area is full!
-                        setStatus('lost'); 
-                        setLossReason('Waiting area is full! Nowhere to place the exiting ant.'); 
-                        playSound(110, 'sawtooth', 0.3); 
                     }
                     
                     // Remove ant from grid
@@ -477,84 +520,54 @@ export default function App() {
                     return;
                 }
 
-                // If not at destination, we must navigate counter-clockwise along the perimeter.
-                // Determine our next move.
                 let nextR = row;
                 let nextC = col;
                 let dir = 'down';
 
-                // We define the outer ring bounds: r from -1 to level.rows, c from -1 to level.cols
-                const minR = -1; const maxR = level!.rows;
-                const minC = -1; const maxC = level!.cols;
-
-                // Are we ON the outer ring?
-                const onRing = row === minR || row === maxR || col === minC || col === maxC;
-
-                if (onRing) {
-                    // Follow counter-clockwise path:
-                    // Top edge (-1, c) moves Left
-                    if (row === minR && col > minC) { nextC = col - 1; dir = 'left'; }
-                    // Left edge (r, -1) moves Down
-                    else if (col === minC && row < maxR) { nextR = row + 1; dir = 'down'; }
-                    // Bottom edge (maxR, c) moves Right
-                    else if (row === maxR && col < maxC) { nextC = col + 1; dir = 'right'; }
-                    // Right edge (r, maxC) moves Up
-                    else if (col === maxC && row > minR) { nextR = row - 1; dir = 'up'; }
+                if (currentPassedOut) {
+                    // We are taking a counter-clockwise path around the outer ring
+                    const minR = -1; const maxR = level!.rows;
+                    const minC = -1; const maxC = level!.cols;
+                    
+                    if (col === maxC && row > minR) { nextR = row - 1; dir = 'up'; } // Up the right edge
+                    else if (row === minR && col > minC) { nextC = col - 1; dir = 'left'; } // Left across the top
+                    else if (col === minC && row < DEST_ROW) { nextR = row + 1; dir = 'down'; } // Down the left edge
                 } else {
-                    // We are inside the grid!
-                    // Run a BFS to find the shortest path to ANY outer ring tile (-1 or maxR/maxC)
-                    // We can walk on ANY 'path' tile, ignoring pathVisited!
-                    const q = [{ r: row, c: col, path: [] as {r: number, c: number, dir: string}[] }];
-                    const visited = new Set([`${row},${col}`]);
-                    let foundEscapePath = null;
+                    // We are trying to reach the OUT pad at (level.rows, level.cols)
+                    if (row === level!.rows) {
+                        if (col < level!.cols) { nextC = col + 1; dir = 'right'; }
+                    } else {
+                        // BFS to bottom edge
+                        const q = [{ r: row, c: col, path: [] as {r: number, c: number, dir: string}[] }];
+                        const visited = new Set([`${row},${col}`]);
+                        let foundEscapePath = null;
 
-                    while (q.length > 0) {
-                        const curr = q.shift()!;
-                        
-                        // Check if we reached the boundary in the NEXT step
-                        const isEscape = curr.r === minR || curr.r === maxR || curr.c === minC || curr.c === maxC;
-                        if (isEscape) {
-                            foundEscapePath = curr.path;
-                            break;
-                        }
-
-                        const neighbors = [
-                            { r: curr.r - 1, c: curr.c, dir: 'up' }, 
-                            { r: curr.r, c: curr.c + 1, dir: 'right' }, 
-                            { r: curr.r, c: curr.c - 1, dir: 'left' }, 
-                            { r: curr.r + 1, c: curr.c, dir: 'down' }
-                        ];
-
-                        for (const n of neighbors) {
-                            const key = `${n.r},${n.c}`;
-                            if (!visited.has(key)) {
-                                // We can step on this neighbor if it's an outer ring tile, OR if it's an empty path
-                                const isOuterRing = n.r === minR || n.r === maxR || n.c === minC || n.c === maxC;
-                                const isWalkable = isOuterRing || (n.r >= 0 && n.r < maxR && n.c >= 0 && n.c < maxC && grid[n.r][n.c].state === 'path');
-                                
-                                if (isWalkable) {
-                                    visited.add(key);
-                                    q.push({ r: n.r, c: n.c, path: [...curr.path, { r: n.r, c: n.c, dir: n.dir }] });
+                        while (q.length > 0) {
+                            const curr = q.shift()!;
+                            if (curr.r === level!.rows) {
+                                foundEscapePath = curr.path;
+                                break;
+                            }
+                            const neighbors = [{ r: curr.r + 1, c: curr.c, dir: 'down' }, { r: curr.r, c: curr.c + 1, dir: 'right' }, { r: curr.r, c: curr.c - 1, dir: 'left' }, { r: curr.r - 1, c: curr.c, dir: 'up' }];
+                            for (const n of neighbors) {
+                                const key = `${n.r},${n.c}`;
+                                if (!visited.has(key)) {
+                                    const isBottomEdge = n.r === level!.rows && n.c >= -1 && n.c <= level!.cols;
+                                    const isWalkable = isBottomEdge || (n.r >= 0 && n.r < level!.rows && n.c >= 0 && n.c < level!.cols && grid[n.r][n.c].state === 'path');
+                                    if (isWalkable) {
+                                        visited.add(key);
+                                        q.push({ r: n.r, c: n.c, path: [...curr.path, { r: n.r, c: n.c, dir: n.dir }] });
+                                    }
                                 }
                             }
                         }
-                    }
-
-                    if (foundEscapePath && foundEscapePath.length > 0) {
-                        nextR = foundEscapePath[0].r;
-                        nextC = foundEscapePath[0].c;
-                        dir = foundEscapePath[0].dir;
-                    } else {
-                        // Fallback: Just phase through walls to the nearest edge if completely trapped
-                        const distTop = row - minR;
-                        const distBottom = maxR - row;
-                        const distLeft = col - minC;
-                        const distRight = maxC - col;
-                        const minDist = Math.min(distTop, distBottom, distLeft, distRight);
-                        if (minDist === distBottom) { nextR = row + 1; dir = 'down'; }
-                        else if (minDist === distLeft) { nextC = col - 1; dir = 'left'; }
-                        else if (minDist === distRight) { nextC = col + 1; dir = 'right'; }
-                        else { nextR = row - 1; dir = 'up'; }
+                        if (foundEscapePath && foundEscapePath.length > 0) {
+                            nextR = foundEscapePath[0].r;
+                            nextC = foundEscapePath[0].c;
+                            dir = foundEscapePath[0].dir;
+                        } else {
+                            nextR = row + 1; dir = 'down'; // Fallback
+                        }
                     }
                 }
                 const nextKey = `${nextR},${nextC}`;
@@ -578,11 +591,11 @@ export default function App() {
                            // SO FOR EXITING ANTS ON THE OUTER RING, WE JUST ALLOW CLIP!
                         } else {
                             // If we are inside the grid and hit a working ant, we WAIT.
-                            updates.set(id, { ...ant, startTime: performance.now(), duration: 50, moveProgress: 0 });
+                            updates.set(id, { ...ant, startTime: newStartTime, duration: 50, moveProgress: 0 });
                             return; // Skip turn
                         }
                     } else {
-                        updates.set(id, { ...ant, startTime: performance.now(), duration: 50, moveProgress: 0 });
+                        updates.set(id, { ...ant, startTime: newStartTime, duration: 50, moveProgress: 0 });
                         return; // Skip turn
                     }
                 }
@@ -591,11 +604,11 @@ export default function App() {
                 occupiedTiles.set(nextKey, id);
                 occupiedTiles.delete(`${row},${col}`);
 
-                updates.set(id, { ...ant, row: nextR, col: nextC, prevRow: row, prevCol: col, startTime: performance.now(), duration: 120, moveProgress: 0, lastDir: dir, prevDir: ant.lastDir, isEating: false });
+                updates.set(id, { ...ant, hasPassedOutPad: currentPassedOut, row: nextR, col: nextC, prevRow: row, prevCol: col, startTime: newStartTime, duration: 120, moveProgress: 0, lastDir: dir, prevDir: ant.lastDir, isEating: false });
                 return; // Skip normal eating logic!
             }
             
-            const neighbors = [{ r: row - 1, c: col, dir: 'up' }, { r: row, c: col + 1, dir: 'right' }, { r: row, c: col - 1, dir: 'left' }, { r: row + 1, c: col, dir: 'down' }];
+            const neighbors = [{ r: row + 1, c: col, dir: 'down' }, { r: row, c: col + 1, dir: 'right' }, { r: row, c: col - 1, dir: 'left' }, { r: row - 1, c: col, dir: 'up' }];
             const validMoves = neighbors.filter(n => 
                 n.r >= 0 && n.r < level!.rows && 
                 n.c >= 0 && n.c < level!.cols && 
@@ -617,9 +630,9 @@ export default function App() {
                 occupiedTiles.set(key, id); // I now occupy this tile
                 occupiedTiles.delete(`${row},${col}`); // I no longer occupy my old tile
                 
-                gridMutations.set(key, { r: move.r, c: move.c, state: 'path' });
+                gridMutations.set(key, { r: move.r, c: move.c, state: 'path', color: grid[move.r][move.c].color });
                 
-                updates.set(id, { ...ant, row: move.r, col: move.c, prevRow: row, prevCol: col, startTime: performance.now(), duration: 250, moveProgress: 0, digit: digit - 1, lastDir: move.dir, prevDir: ant.lastDir, pathVisited: new Set([...pathVisited, key]), isEating: true });
+                updates.set(id, { ...ant, row: move.r, col: move.c, prevRow: row, prevCol: col, startTime: newStartTime, duration: 200, moveProgress: 0, digit: digit - 1, lastDir: move.dir, prevDir: ant.lastDir, pathVisited: new Set([...pathVisited, key]), isEating: true });
                 playSound(523 + (digit * 10), 'sine', 0.05);
             } else {
                 const q = [{r: row, c: col, path: [] as {r: number, c: number, dir: string}[]}];
@@ -630,7 +643,7 @@ export default function App() {
 
                 while (q.length > 0) {
                     const curr = q.shift()!;
-                    const cns = [{ r: curr.r - 1, c: curr.c, dir: 'up' }, { r: curr.r, c: curr.c + 1, dir: 'right' }, { r: curr.r, c: curr.c - 1, dir: 'left' }, { r: curr.r + 1, c: curr.c, dir: 'down' }];
+                    const cns = [{ r: curr.r + 1, c: curr.c, dir: 'down' }, { r: curr.r, c: curr.c + 1, dir: 'right' }, { r: curr.r, c: curr.c - 1, dir: 'left' }, { r: curr.r - 1, c: curr.c, dir: 'up' }];
                     
                     const ens = cns.filter(n => n.r >= 0 && n.r < level!.rows && n.c >= 0 && n.c < level!.cols && grid[n.r][n.c].color === color && grid[n.r][n.c].state === 'colored' && !claimedTilesThisTick.has(`${n.r},${n.c}`) && !occupiedTiles.has(`${n.r},${n.c}`));
                     
@@ -648,13 +661,15 @@ export default function App() {
                     }
 
                     for (const n of cns) {
-                        if (n.r >= 0 && n.r < level!.rows && n.c >= 0 && n.c < level!.cols) {
+                        const isInside = n.r >= 0 && n.r < level!.rows && n.c >= 0 && n.c < level!.cols;
+                        const isOuterRing = n.r === level!.rows && n.c >= -1 && n.c <= level!.cols;
+                        if (isInside || isOuterRing) {
                             const key = `${n.r},${n.c}`;
-                            // Do NOT treat occupied tiles as walls for pathfinding, so ants don't get trapped by traffic!
-                            // We will handle the traffic jam at the step execution.
-                            if (!visited.has(key) && grid[n.r][n.c].state === 'path' && !pathVisited.has(key)) {
-                                visited.add(key);
-                                q.push({r: n.r, c: n.c, path: [...curr.path, {r: n.r, c: n.c, dir: n.dir}]});
+                            if (!visited.has(key)) {
+                                if ((isInside && grid[n.r][n.c].state === 'path') || isOuterRing) {
+                                    visited.add(key);
+                                    q.push({r: n.r, c: n.c, path: [...curr.path, {r: n.r, c: n.c, dir: n.dir}]});
+                                }
                             }
                         }
                     }
@@ -685,7 +700,7 @@ export default function App() {
                         }
                         
                         if (!isDeadlock) {
-                            updates.set(id, { ...ant, startTime: performance.now(), duration: 50, moveProgress: 0 });
+                            updates.set(id, { ...ant, startTime: newStartTime, duration: 50, moveProgress: 0 });
                             return; // The other ant is currently animating/moving. We must wait! Skip this turn!
                         }
                         // If deadlock, we proceed with the move (climb over)!
@@ -695,7 +710,7 @@ export default function App() {
                     occupiedTiles.set(nextKey, id);
                     occupiedTiles.delete(`${row},${col}`);
 
-                    updates.set(id, { ...ant, row: next.r, col: next.c, prevRow: row, prevCol: col, startTime: performance.now(), duration: 120, moveProgress: 0, lastDir: next.dir, prevDir: ant.lastDir, pathVisited: new Set([...pathVisited, nextKey]), isEating: false });
+                    updates.set(id, { ...ant, row: next.r, col: next.c, prevRow: row, prevCol: col, startTime: newStartTime, duration: 120, moveProgress: 0, lastDir: next.dir, prevDir: ant.lastDir, pathVisited: new Set([...pathVisited, nextKey]), isEating: false });
                     playSound(300, 'sine', 0.05); 
                 } else {
                     // Check if we are stuck because of another ant, or truly finished.
@@ -706,15 +721,17 @@ export default function App() {
                     const relaxVisited = new Set([`${row},${col}`]);
                     while(relaxQ.length > 0) {
                         const curr = relaxQ.shift()!;
-                        const neighbors = [{ r: curr.r - 1, c: curr.c }, { r: curr.r, c: curr.c + 1 }, { r: curr.r, c: curr.c - 1 }, { r: curr.r + 1, c: curr.c }];
+                        const neighbors = [{ r: curr.r + 1, c: curr.c }, { r: curr.r, c: curr.c + 1 }, { r: curr.r, c: curr.c - 1 }, { r: curr.r - 1, c: curr.c }];
                         for(const n of neighbors) {
-                            if (n.r >= 0 && n.r < level!.rows && n.c >= 0 && n.c < level!.cols) {
+                            const isInside = n.r >= 0 && n.r < level!.rows && n.c >= 0 && n.c < level!.cols;
+                            const isOuterRing = n.r === level!.rows && n.c >= -1 && n.c <= level!.cols;
+                            if (isInside || isOuterRing) {
                                 const k = `${n.r},${n.c}`;
                                 if (!relaxVisited.has(k)) {
                                     relaxVisited.add(k);
-                                    if (grid[n.r][n.c].state === 'colored' && grid[n.r][n.c].color === color) {
+                                    if (isInside && grid[n.r][n.c].state === 'colored' && grid[n.r][n.c].color === color) {
                                         pathExistsIfEmpty = true; break;
-                                    } else if (grid[n.r][n.c].state === 'path' && !pathVisited.has(k)) {
+                                    } else if ((isInside && grid[n.r][n.c].state === 'path') || isOuterRing) {
                                         relaxQ.push({r: n.r, c: n.c});
                                     }
                                 }
@@ -725,7 +742,7 @@ export default function App() {
 
                     if (pathExistsIfEmpty) {
                         // We are just stuck in traffic! Wait (skip turn).
-                        updates.set(id, { ...ant, startTime: performance.now(), duration: 50, moveProgress: 0 });
+                        updates.set(id, { ...ant, startTime: newStartTime, duration: 50, moveProgress: 0 });
                         return;
                     } else {
                         // Truly nowhere to go.
@@ -737,6 +754,12 @@ export default function App() {
 
         // Apply batched updates!
         if (gridMutations.size > 0) {
+            const newDying: DyingTile[] = [];
+            gridMutations.forEach(mut => {
+                newDying.push({ id: crypto.randomUUID(), r: mut.r, c: mut.c, color: mut.color, startTime: performance.now(), duration: 200 });
+            });
+            setDyingTiles(prev => [...prev.filter(dt => performance.now() - dt.startTime < 1000), ...newDying]);
+            
             setGrid(prevGrid => {
                 const nextGrid = [...prevGrid];
                 gridMutations.forEach(mut => {
@@ -751,7 +774,7 @@ export default function App() {
             setActiveBlobs(prev => prev.map(a => updates.has(a.id) ? updates.get(a.id) : a));
         }
 
-    }, 20); // Reduced this delay slightly so smooth animations look more continuous
+    }, 5); // Tighter tick delay for ultra-smooth continuous pathing
     return () => clearTimeout(timer);
   }, [activeBlobs.filter(a => a.moveProgress === 1).map(a => a.id).join(','), grid]);
 
@@ -794,6 +817,55 @@ export default function App() {
       // Translate the origin so the grid is centered, leaving a 1-cell border for exiting ants
       ctx.translate(CELL_SIZE + GRID_GAP, CELL_SIZE + GRID_GAP);
 
+      // Draw the blocked boundaries (Top, Left, Right) as a subtle, gradual shadow
+      // Widened to encompass the IN and OUT buttons
+      const offset = GRID_GAP / 2 + 10;
+      const leftX = -1 * (CELL_SIZE + GRID_GAP) - offset + 6; 
+      const rightX = level.cols * (CELL_SIZE + GRID_GAP) + CELL_SIZE + offset - 6;
+      const topY = -offset;
+      
+      // Bottom goes just past the IN/OUT buttons
+      const bottomY = level.rows * (CELL_SIZE + GRID_GAP) + CELL_SIZE + offset - 6;
+      const cornerRadius = 30;
+      
+      ctx.beginPath();
+      ctx.moveTo(leftX, bottomY);
+      ctx.lineTo(leftX, topY + cornerRadius);
+      ctx.arcTo(leftX, topY, leftX + cornerRadius, topY, cornerRadius);
+      ctx.lineTo(rightX - cornerRadius, topY);
+      ctx.arcTo(rightX, topY, rightX, topY + cornerRadius, cornerRadius);
+      ctx.lineTo(rightX, bottomY);
+      
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      
+      const shadowSteps = 12;
+      for (let i = shadowSteps; i >= 1; i--) {
+          ctx.lineWidth = i * 2.5;
+          const opacity = 0.08 * Math.pow(1 - (i / shadowSteps), 2.5);
+          ctx.strokeStyle = `rgba(148, 163, 184, ${opacity})`;
+          ctx.stroke();
+      }
+
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+      ctx.stroke();
+
+      // Draw a subtle "street" line connecting the bottom edges
+      ctx.beginPath();
+      ctx.moveTo(leftX, bottomY);
+      ctx.lineTo(rightX, bottomY);
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
+      ctx.stroke();
+
+      
+
+      // Add a very faint inner highlight to give it a rim/bevel feel
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+      ctx.stroke();
+
       grid.forEach((rowTiles, r) => {
         rowTiles.forEach((tile, c) => {
           const px = c * (CELL_SIZE + GRID_GAP);
@@ -802,14 +874,105 @@ export default function App() {
           if (tile.state === 'colored') { 
               ctx.fillStyle = tile.color; ctx.beginPath(); ctx.roundRect(px, py, CELL_SIZE, CELL_SIZE, radius); ctx.fill();
               ctx.fillStyle = 'rgba(255,255,255,0.2)'; ctx.beginPath(); ctx.roundRect(px, py, CELL_SIZE, CELL_SIZE/2, {tl: radius, tr: radius, bl: 0, br: 0}); ctx.fill();
-          } else if (tile.state === 'empty') {
-              // Draw nothing or a very subtle indicator for truly blank slots
-              ctx.fillStyle = 'rgba(219, 234, 254, 0.3)'; ctx.beginPath(); ctx.roundRect(px, py, CELL_SIZE, CELL_SIZE, radius); ctx.fill();
-          } else if (tile.state === 'neutral') {
+          } else if (tile.state === 'empty') { /* Blank slots are completely transparent */ } else if (tile.state === 'neutral') {
               ctx.fillStyle = '#808080'; ctx.beginPath(); ctx.roundRect(px, py, CELL_SIZE, CELL_SIZE, radius); ctx.fill();
-          } else { ctx.fillStyle = '#D3D3D3'; ctx.beginPath(); ctx.roundRect(px, py, CELL_SIZE, CELL_SIZE, radius); ctx.fill(); }
+          } else { /* Eaten tiles are transparent, draw nothing */ }
         });
       });
+
+      // Draw Entry (IN) pad
+      if (level) {
+          const entryPx = -1 * (CELL_SIZE + GRID_GAP);
+          const entryPy = level.rows * (CELL_SIZE + GRID_GAP);
+          const exitPx = level.cols * (CELL_SIZE + GRID_GAP);
+          const exitPy = level.rows * (CELL_SIZE + GRID_GAP);
+          const radius = 12;
+          
+          // IN Pad (Deployment Zone)
+          const inPx = -1 * (CELL_SIZE + GRID_GAP);
+          const inPy = level.rows * (CELL_SIZE + GRID_GAP);
+          const inCx = inPx + CELL_SIZE / 2;
+          const inCy = inPy + CELL_SIZE / 2;
+          
+          ctx.beginPath();
+          ctx.arc(inCx, inCy, CELL_SIZE / 2 - 2, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(74, 222, 128, 0.15)'; // Faint green fill
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#4ade80';
+          ctx.setLineDash([4, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          
+          ctx.fillStyle = '#16a34a';
+          ctx.font = '800 13px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('IN', inCx, inCy + 1);
+
+          // OUT Pad (Evacuation Zone)
+          const outPx = level.cols * (CELL_SIZE + GRID_GAP);
+          const outPy = level.rows * (CELL_SIZE + GRID_GAP);
+          const outCx = outPx + CELL_SIZE / 2;
+          const outCy = outPy + CELL_SIZE / 2;
+          
+          ctx.beginPath();
+          ctx.arc(outCx, outCy, CELL_SIZE / 2 - 2, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(248, 113, 113, 0.15)'; // Faint red fill
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#f87171';
+          ctx.setLineDash([4, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          
+          ctx.fillStyle = '#dc2626';
+          ctx.font = '800 12px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('OUT', outCx, outCy + 1);
+      }
+      
+      // Draw dying tiles
+      dyingTiles.forEach(dt => {
+          const now = performance.now();
+          const p = Math.min((now - dt.startTime) / dt.duration, 1);
+          if (p >= 1) return;
+          
+          const px = dt.c * (CELL_SIZE + GRID_GAP) + CELL_SIZE / 2;
+          const py = dt.r * (CELL_SIZE + GRID_GAP) + CELL_SIZE / 2;
+          const radius = 12;
+          
+          // Animation curves: expand slightly then shrink, quadratic rotation
+          let scaleAnim = 1;
+          if (p < 0.3) {
+             // Expand by 20% in the first 30% of the animation
+             scaleAnim = 1 + Math.sin((p / 0.3) * (Math.PI / 2)) * 0.2;
+          } else {
+             // Shrink rapidly from 1.2 to 0
+             const shrinkP = (p - 0.3) / 0.7;
+             scaleAnim = 1.2 * (1 - Math.pow(shrinkP, 3));
+          }
+          const rotationAnim = Math.pow(p, 2) * (Math.PI / 4); // 45 degree twist
+          
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(rotationAnim);
+          ctx.scale(scaleAnim, scaleAnim);
+          
+          ctx.fillStyle = dt.color; 
+          ctx.beginPath(); 
+          ctx.roundRect(-CELL_SIZE/2, -CELL_SIZE/2, CELL_SIZE, CELL_SIZE, radius); 
+          ctx.fill();
+          
+          ctx.fillStyle = 'rgba(255,255,255,0.2)'; 
+          ctx.beginPath(); 
+          ctx.roundRect(-CELL_SIZE/2, -CELL_SIZE/2, CELL_SIZE, CELL_SIZE/2, {tl: radius, tr: radius, bl: 0, br: 0}); 
+          ctx.fill();
+          
+          ctx.restore();
+      });
+
       activeBlobs.forEach(ant => {
         const now = performance.now();
         const p = Math.min(Math.max((now - ant.startTime) / ant.duration, 0), 1);
@@ -848,7 +1011,9 @@ export default function App() {
         if (diff > Math.PI) prevRotation += Math.PI * 2;
         if (diff < -Math.PI) prevRotation -= Math.PI * 2;
 
-        const rotation = prevRotation + (targetRotation - prevRotation) * smoothMoveProgress;
+        // Speed up the turn by applying an ease-out curve (completes most of the turn early)
+        const turnProgress = 1 - Math.pow(1 - smoothMoveProgress, 4); // Quartic ease-out for very snappy turns
+        const rotation = prevRotation + (targetRotation - prevRotation) * turnProgress;
         
         let scaleMultiplier = 1;
         let finalRotation = rotation;
@@ -876,8 +1041,8 @@ export default function App() {
             // Pounce effect
             scaleMultiplier = 1 + Math.sin(p * Math.PI) * 0.4;
         } else {
-            // Walk effect
-            scaleMultiplier = 1 + Math.sin(p * Math.PI) * 0.1;
+            // Walk effect (smooth glide)
+            scaleMultiplier = 1;
         }
         
         // Prevent drawing if scale is too small or negative
@@ -892,7 +1057,7 @@ export default function App() {
     let animationId: number;
     const loop = () => { render(); animationId = requestAnimationFrame(loop); }; loop();
     return () => cancelAnimationFrame(animationId);
-  }, [grid, activeBlobs, level, status, jumpAnims, scale]);
+  }, [grid, activeBlobs, level, status, jumpAnims, scale, dyingTiles]);
 
   const navHandlers = {
     onStartClick: () => setStatus('level_select'),
@@ -926,12 +1091,17 @@ export default function App() {
   if (!level) return null;
 
   return (
-    <div className="min-h-screen bg-[#eff6ff] text-slate-800 font-sans flex flex-col items-center p-4 select-none overflow-hidden touch-manipulation pb-32">
-      <header className="w-full max-w-md flex justify-between items-center mb-4 mt-2">
+    <div className="fixed inset-0 bg-[#eff6ff] text-slate-800 font-sans flex flex-col items-center p-4 select-none overflow-hidden touch-manipulation pb-6">
+      <header className="w-full max-w-md flex justify-between items-center mb-2 mt-2 shrink-0">
         <button onClick={() => setStatus('level_select')} className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-sm text-slate-600 hover:bg-slate-50 transition-colors">
             <List size={20} />
         </button>
-        <h1 className="text-xl font-black text-slate-800 tracking-tight">Level {currentLevelNumber}</h1>
+        <div className="flex flex-col items-center">
+          <h1 className="text-xl font-black text-slate-800 tracking-tight leading-none">Level {currentLevelNumber}</h1>
+          <span className={`text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full mt-1 ${activeCounter >= MAX_SIMULTANEOUS_ANTS ? 'bg-red-100 text-red-600' : 'bg-blue-100 text-blue-600'}`}>
+             Traffic: {activeCounter} / {MAX_SIMULTANEOUS_ANTS}
+          </span>
+        </div>
         <button onClick={() => initLevel(currentLevelNumber)} className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-sm text-blue-500 hover:bg-blue-50 transition-colors">
             <RotateCcw size={18} />
         </button>
@@ -945,8 +1115,8 @@ export default function App() {
         </div>
       ))}
 
-      <div className="flex-1 flex flex-col items-center w-full max-w-md justify-center" ref={containerRef}>
-        <div className="relative flex flex-col items-center justify-center z-0 pt-2 mb-2 w-full h-full min-h-[40vh]">
+      <div className="flex-1 flex flex-col items-center w-full max-w-md justify-center min-h-0 relative shrink-0" ref={containerRef}>
+        <div className="relative flex flex-col items-center justify-center z-0 w-full h-full">
           {/* We set the canvas logical dimensions based on scale, so the browser lays it out properly centered */}
           <canvas 
              ref={canvasRef} 
@@ -958,15 +1128,15 @@ export default function App() {
         </div>
       </div>
 
-      <div className="w-full max-w-md bg-white/60 backdrop-blur-md p-3 sm:p-4 rounded-[1.5rem] sm:rounded-[2rem] shadow-sm border border-white flex justify-center mb-4 z-0 relative overflow-x-auto no-scrollbar">
+      <div className="w-full max-w-md bg-white/60 backdrop-blur-md p-2 sm:p-3 rounded-[1.25rem] sm:rounded-[1.5rem] shadow-sm border border-white flex justify-center z-0 relative overflow-x-auto no-scrollbar shrink-0 mt-6">
          <div className="flex gap-2 sm:gap-[8px] justify-center w-max min-w-full px-2">
           {Array.from({ length: MAX_WAITING_SLOTS }).map((_, idx) => {
             const blob = waitingSlots[idx];
             const isJumping = jumpAnims.some(a => a.isBounce && a.targetCol === idx);
             return (
               <div key={idx} className="flex flex-col items-center relative flex-shrink-0">
-                  <motion.button ref={el => waitingRefs.current[idx] = el} whileTap={blob && !isJumping ? { scale: 0.95 } : {}} onClick={() => handleWaitingSlotSelect(idx)} disabled={!blob} className={`w-10 h-10 sm:w-[50px] sm:h-[50px] rounded-[12px] sm:rounded-[16px] bg-slate-100 shadow-inner flex items-center justify-center overflow-hidden transition-all ${blob ? 'cursor-pointer hover:brightness-105 ring-2 ring-blue-300' : 'cursor-default'}`}>
-                    {blob && !isJumping ? <AntSVG color={blob.color} digit={blob.digit} scale={0.55} /> : <div className="w-full h-full rounded-xl m-1 flex items-center justify-center bg-transparent"></div>}
+                  <motion.button ref={el => waitingRefs.current[idx] = el} whileTap={blob && !isJumping ? { scale: 0.95 } : {}} onClick={() => handleWaitingSlotSelect(idx)} disabled={!blob} className={`w-[52px] h-[54px] sm:w-[60px] sm:h-[60px] rounded-[12px] sm:rounded-[16px] bg-slate-100 shadow-inner flex items-center justify-center overflow-hidden transition-all ${blob ? 'cursor-pointer hover:brightness-105 ring-2 ring-blue-300' : 'cursor-default'}`}>
+                    {blob && !isJumping ? <AntSVG color={blob.color} digit={blob.digit} scale={0.75} isIdle={true} /> : <div className="w-full h-full rounded-xl m-1 flex items-center justify-center bg-transparent"></div>}
                   </motion.button>
               </div>
             );
@@ -974,27 +1144,34 @@ export default function App() {
         </div>
       </div>
 
-      <div className="w-full max-w-md bg-white/90 backdrop-blur-md p-3 sm:p-4 rounded-[1.5rem] sm:rounded-[2rem] shadow-lg border border-white flex gap-2 sm:gap-3 justify-center flex-wrap z-0 relative">
+      <div className="w-full max-w-md flex gap-4 sm:gap-6 justify-center z-0 relative shrink-0 h-[109px] sm:h-[114px] overflow-hidden items-start px-2 mt-1">
         {queues.map((queue, qIdx) => (
-            <div key={qIdx} className="flex flex-col gap-1 sm:gap-2 items-center">
+            <div key={qIdx} className="flex flex-col gap-0 items-center" ref={el => { if(el) queueRefs.current[qIdx] = el }}>
               {queue.map((blob, bIdx) => {
                 const isJumping = bIdx === 0 && jumpAnims.some(a => !a.isBounce && selectedBlob?.source === 'queue' && selectedBlob.index === qIdx);
                 return (
-                    <motion.button ref={el => { if(bIdx === 0) queueRefs.current[qIdx] = el }} key={bIdx} whileTap={bIdx === 0 && !isJumping ? { scale: 0.95 } : {}} onClick={() => bIdx === 0 && handleQueueClick(qIdx)} disabled={bIdx !== 0 || (activeBlobs.filter(a => !a.isExiting).length + jumpAnims.length >= MAX_SIMULTANEOUS_ANTS)} className={`w-12 h-14 sm:w-14 sm:h-16 rounded-xl sm:rounded-[1.25rem] flex items-center justify-center transition-all overflow-hidden ${bIdx === 0 ? 'shadow-sm cursor-pointer hover:brightness-105' : 'opacity-60 scale-90 pointer-events-none border-0'} ${bIdx === 0 && activeBlobs.filter(a => !a.isExiting).length + jumpAnims.length >= MAX_SIMULTANEOUS_ANTS ? 'opacity-40 grayscale cursor-not-allowed' : ''}`} style={{ backgroundColor: bIdx === 0 ? 'white' : '#f8fafc', borderColor: bIdx === 0 ? '#e2e880' : 'transparent', borderWidth: bIdx === 0 ? '2px' : '0px', borderBottomWidth: bIdx === 0 ? '3px' : '0px' }}>
-                      {!isJumping && <AntSVG color={blob.color} digit={blob.digit} scale={0.55} />}
+                    <motion.button layout="position" transition={{ type: "spring", stiffness: 400, damping: 30 }}  key={blob.id || `${qIdx}-${bIdx}`} whileTap={bIdx === 0 && !isJumping ? { scale: 0.95 } : {}} onClick={() => bIdx === 0 && handleQueueClick(qIdx)} disabled={bIdx !== 0 || (activeCounter >= MAX_SIMULTANEOUS_ANTS)} className={`flex items-center justify-center transition-all ${bIdx === 0 ? 'cursor-pointer hover:brightness-110 drop-shadow-md z-10' : 'opacity-60 scale-95 pointer-events-none -mt-4 z-0'} ${bIdx === 0 && activeCounter >= MAX_SIMULTANEOUS_ANTS ? 'opacity-40 grayscale cursor-not-allowed' : ''}`} >
+                      {!isJumping && <AntSVG color={blob.color} digit={blob.digit} scale={0.75} isIdle={true} />}
                     </motion.button>
                 );
               })}
-              {queue.length === 0 && <div className="w-12 h-14 sm:w-14 sm:h-16 rounded-xl sm:rounded-[1.25rem] border-2 border-dashed border-slate-200 bg-slate-50 flex items-center justify-center"></div>}
+              {queue.length === 0 && <div style={{ width: '46px', height: '60px' }} className="flex items-center justify-center"></div>}
             </div>
         ))}
       </div>
+            {/* Power-ups Section */}
+      <div className="w-full max-w-md bg-white/90 backdrop-blur-md p-3 sm:p-4 rounded-[1.5rem] sm:rounded-[2rem] shadow-sm border border-white flex justify-center gap-3 sm:gap-4 mt-auto mb-2 z-0 relative shrink-0">
+        {[1, 2, 3, 4].map((i) => (
+          <div key={i} className="flex flex-col items-center">
+            <button disabled className="w-[52px] h-[52px] sm:w-[60px] sm:h-[60px] bg-slate-100 rounded-2xl shadow-inner flex flex-col items-center justify-center text-slate-400 relative overflow-hidden opacity-80 cursor-not-allowed">
+              <Lock size={20} strokeWidth={2.5} className="text-slate-400/80 mb-0.5" />
+              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Locked</span>
+            </button>
+          </div>
+        ))}
+      </div>
 
-      <footer className="mt-2 w-full max-w-md py-1 text-center">
-        <p className="text-xs sm:text-sm text-slate-500 font-medium h-5 sm:h-6">
-          {activeBlobs.filter(a => !a.isExiting).length + jumpAnims.length >= MAX_SIMULTANEOUS_ANTS ? "All ants are busy!" : "Tap an ant to clear its color"}
-        </p>
-      </footer>
+      
 
       <GameOverlay 
         status={status} 
@@ -1005,7 +1182,7 @@ export default function App() {
         coinsEarned={50 + (currentLevelNumber * 5)} 
         level={level} 
       />
-      <BottomNav {...navHandlers} activeTab="start" />
+      
     </div>
   );
 }

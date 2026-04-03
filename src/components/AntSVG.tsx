@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { adjustColor } from '../utils';
 
 interface AntSVGProps {
+  isIdle?: boolean;
   color: string;
   digit: number;
   className?: string;
@@ -9,14 +10,15 @@ interface AntSVGProps {
   rotation?: number;
 }
 
-export const AntSVG = ({ color, digit, className = "", scale = 1, rotation = 0 }: AntSVGProps) => {
+export const AntSVG = ({ color, digit, className = "", scale = 1, rotation = 0, isIdle = false }: AntSVGProps) => {
+    const idleDuration = useMemo(() => 0.7 + Math.random() * 0.6, []);
     const darkColor = adjustColor(color, -30); 
     const outlineColor = "#111827"; 
     const lightColor = adjustColor(color, 50);
 
     return (
         <div className={`relative flex items-center justify-center ${className}`} style={{ transform: `scale(${scale}) rotate(${rotation}deg)`, transformOrigin: 'center' }}>
-            <svg width="46" height="60" viewBox="0 0 100 120" xmlns="http://www.w3.org/2000/svg" style={{filter: 'drop-shadow(0px 3px 2px rgba(0,0,0,0.2))'}}>
+            <svg width="46" height="60" viewBox="0 0 100 120" xmlns="http://www.w3.org/2000/svg" style={{filter: 'drop-shadow(0px 3px 2px rgba(0,0,0,0.2))', animation: isIdle ? `idle ${idleDuration}s ease-in-out infinite alternate` : 'none'}}>
                 <ellipse cx="50" cy="82" rx="35" ry="32" fill={color} stroke={outlineColor} strokeWidth="4"/>
                 <path d="M 20 80 Q 50 95 80 80" stroke={darkColor} strokeWidth="3" fill="none" strokeLinecap="round"/>
                 <path d="M 25 96 Q 50 108 75 96" stroke={darkColor} strokeWidth="3" fill="none" strokeLinecap="round"/>

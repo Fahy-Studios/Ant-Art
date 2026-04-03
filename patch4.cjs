@@ -1,12 +1,9 @@
 const fs = require('fs');
 let code = fs.readFileSync('src/App.tsx', 'utf8');
 
-// Also make neutral darker in other parts where 'neutral' or '#dbeafe' was used if needed, 
-// wait, the problem says "don't use any other color to it"
+const regex = /const neighbors = \[\{ r: curr\.r - 1, c: curr\.c \}, \{ r: curr\.r, c: curr\.c \+ 1 \}, \{ r: curr\.r, c: curr\.c - 1 \}, \{ r: curr\.r \+ 1, c: curr\.c \}\];/g;
+const replacement = `const neighbors = [{ r: curr.r + 1, c: curr.c }, { r: curr.r, c: curr.c + 1 }, { r: curr.r, c: curr.c - 1 }, { r: curr.r - 1, c: curr.c }];`;
 
-code = code.replace(
-  "          } else { ctx.fillStyle = '#dbeafe'; ctx.beginPath(); ctx.roundRect(px, py, CELL_SIZE, CELL_SIZE, radius); ctx.fill(); }",
-  "          } else { ctx.fillStyle = '#3f3f46'; ctx.beginPath(); ctx.roundRect(px, py, CELL_SIZE, CELL_SIZE, radius); ctx.fill(); }"
-);
+code = code.replace(regex, replacement);
 
 fs.writeFileSync('src/App.tsx', code);

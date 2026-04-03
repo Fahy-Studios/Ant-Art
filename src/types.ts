@@ -8,6 +8,7 @@ export interface Tile {
 }
 
 export interface Blob {
+  id?: string;
   color: string;
   digit: number;
 }
@@ -39,6 +40,7 @@ export interface ActiveBlob {
   isEating?: boolean;
   isDisappearing?: boolean;
   isExiting?: boolean;
+  hasPassedOutPad?: boolean;
   targetWaitingSlot?: number;
 }
 

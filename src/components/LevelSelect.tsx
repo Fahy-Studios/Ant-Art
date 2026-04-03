@@ -9,7 +9,7 @@ interface LevelSelectProps {
 
 export const LevelSelect = ({ onSelect, onBack }: LevelSelectProps) => {
   return (
-    <div className="min-h-screen bg-[#eff6ff] text-slate-800 font-sans p-4 flex flex-col items-center">
+    <div className="fixed inset-0 bg-[#eff6ff] text-slate-800 font-sans p-4 pb-24 flex flex-col items-center overflow-y-auto no-scrollbar">
       <header className="w-full max-w-2xl flex justify-between items-center mb-6 mt-2">
          <button onClick={onBack} className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-sm text-slate-600 hover:bg-slate-50 transition-colors">
             <ArrowLeft size={20} />

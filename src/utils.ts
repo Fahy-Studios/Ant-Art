@@ -74,7 +74,7 @@ export function generateAntsFromGrid(grid: string[][], capacity: number): Blob[]
     while (remainingBlocks > 0) {
       // Each ant takes 'capacity' amount of blocks, or whatever is remaining
       const antCapacity = Math.min(remainingBlocks, capacity);
-      ants.push({
+      ants.push({ id: crypto.randomUUID(),
         color: color,
         digit: antCapacity
       });
