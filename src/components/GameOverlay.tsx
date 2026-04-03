@@ -67,7 +67,7 @@ export const GameOverlay = ({
   };
 
   return (
-    <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-md flex flex-col items-center justify-center text-center p-6 z-50 rounded-3xl overflow-hidden">
+    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md flex flex-col items-center justify-center text-center p-6 z-50 overflow-hidden">
       <AnimatePresence>
         {status === 'won' && (
           <motion.div 

@@ -1,4 +1,5 @@
 import { Blob } from './types';
+import confetti from 'canvas-confetti';
 
 export const CELL_SIZE = 50;
 export const GRID_GAP = 6;
@@ -126,21 +127,67 @@ export function validateResources(grid: string[][], ants: Blob[]): boolean {
 }
 
 export function playSound(freq: number, type: OscillatorType, duration: number) {
-  const context = new (window.AudioContext || (window as any).webkitAudioContext)();
-  const oscillator = context.createOscillator();
-  const gain = context.createGain();
+  try {
+    const AudioContext = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioContext) return;
+    const context = new AudioContext();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
 
-  oscillator.type = type;
-  oscillator.frequency.setValueAtTime(freq, context.currentTime);
-  oscillator.connect(gain);
-  gain.connect(context.destination);
+    // Use a lowpass filter to make the sound less harsh
+    const filter = context.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 1000;
 
-  gain.gain.setValueAtTime(0.1, context.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.01, context.currentTime + duration);
+    oscillator.type = type;
+    oscillator.frequency.setValueAtTime(freq, context.currentTime);
 
-  oscillator.start();
-  oscillator.stop(context.currentTime + duration);
+    // Dynamic pitching for comb-like sound effect can be simulated by slight pitch shifts, but let's stick to the base freq for now
+    
+    oscillator.connect(filter);
+    filter.connect(gain);
+    gain.connect(context.destination);
+
+    // Satisfying "Plop" envelope: Fast attack, exponential decay
+    gain.gain.setValueAtTime(0, context.currentTime);
+    gain.gain.linearRampToValueAtTime(0.15, context.currentTime + 0.02); // Fast attack
+    gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + duration); // Exponential decay
+
+    oscillator.start(context.currentTime);
+    oscillator.stop(context.currentTime + duration);
+  } catch(e) {
+    // Ignore audio context errors (e.g., if user hasn't interacted yet)
+  }
 }
+
+export function playEatSound(comboCount: number) {
+  // Pitch goes up with combo
+  const freq = 300 + (comboCount * 50);
+  playSound(freq, 'triangle', 0.15);
+}
+
+export function playLandingSound() {
+  playSound(150, 'square', 0.1);
+}
+
+export function playJumpSound() {
+  playSound(400, 'sine', 0.1);
+}
+
+export function triggerConfetti(x: number, y: number, color: string) {
+    confetti({
+      particleCount: 8,
+      spread: 40,
+      origin: { x: x / window.innerWidth, y: y / window.innerHeight },
+      colors: [color, '#ffffff'],
+      disableForReducedMotion: true,
+      zIndex: 100,
+      ticks: 50,
+      gravity: 0.5,
+      scalar: 0.5
+    });
+}
+
 
 export function drawAntOnCanvas(ctx: CanvasRenderingContext2D, x: number, y: number, color: string, digit: number, rotation: number, scaleMultiplier: number = 1) {
   ctx.save();

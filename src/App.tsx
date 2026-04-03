@@ -955,15 +955,6 @@ export default function App() {
              className="touch-none z-10" 
              style={{ position: 'relative', zIndex: 10, overflow: 'visible' }} 
           />
-          <GameOverlay 
-            status={status} 
-            lossReason={lossReason} 
-            onNextLevel={() => { const next = currentLevelNumber + 1; initLevel(next); }} 
-            onRestart={() => initLevel(currentLevelNumber)} 
-            onHome={() => setStatus('start_screen')}
-            coinsEarned={50 + (currentLevelNumber * 5)}
-            level={level}
-          />
         </div>
       </div>
 
@@ -1005,6 +996,15 @@ export default function App() {
         </p>
       </footer>
 
+      <GameOverlay 
+        status={status} 
+        lossReason={lossReason} 
+        onNextLevel={() => { const next = currentLevelNumber + 1; initLevel(next); }} 
+        onRestart={() => initLevel(currentLevelNumber)} 
+        onHome={() => setStatus("start_screen")} 
+        coinsEarned={50 + (currentLevelNumber * 5)} 
+        level={level} 
+      />
       <BottomNav {...navHandlers} activeTab="start" />
     </div>
   );
