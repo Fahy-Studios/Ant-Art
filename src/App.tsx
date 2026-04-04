@@ -263,28 +263,10 @@ export default function App() {
     const blob = queues[queueIdx][0];
     
     const target = findNearestTarget(blob.color);
-    if (target) {
-        startJumpAnim(blob, -1, level!.rows, 'queue', queueIdx, false, target.c, target.r); 
-        setQueues(prev => { const next = [...prev]; next[queueIdx] = next[queueIdx].slice(1); return next; });
-        playSound(440, 'square', 0.1);
-    } else {
-        let targetWaitingSlot = -1;
-        for(let i = 0; i < MAX_WAITING_SLOTS; i++) { 
-            // Check both actual state and the local reserved ref
-            if (!waitingSlots[i] && !reservedSlotsRef.current.has(i)) { 
-                targetWaitingSlot = i; 
-                break; 
-            } 
-        }
-        if (targetWaitingSlot !== -1) {
-            reservedSlotsRef.current.add(targetWaitingSlot); // Mark as claimed!
-            startJumpAnim(blob, targetWaitingSlot, -1, 'queue', queueIdx, true, -1, -1);
-            setQueues(prev => { const next = [...prev]; next[queueIdx] = next[queueIdx].slice(1); return next; });
-            playSound(330, 'sine', 0.1);
-        } else {
-            setStatus('lost'); setLossReason('Waiting area is full! No matching colors available.'); playSound(110, 'sawtooth', 0.3);
-        }
-    }
+    // Always launch to the IN pad! If there's no target, it will follow the outer edge and exit.
+    startJumpAnim(blob, -1, level!.rows, 'queue', queueIdx, false, target ? target.c : -1, target ? target.r : -1); 
+    setQueues(prev => { const next = [...prev]; next[queueIdx] = next[queueIdx].slice(1); return next; });
+    playSound(440, 'square', 0.1);
   };
 
   const handleWaitingSlotSelect = (slotIdx: number) => {
@@ -293,53 +275,51 @@ export default function App() {
     const blob = waitingSlots[slotIdx];
     
     const target = findNearestTarget(blob.color);
-    if (target) { 
-        // 1. Re-map reserved slots to shift left
-        const newReserved = new Set<number>();
-        reservedSlotsRef.current.forEach(slot => {
-            if (slot < slotIdx) newReserved.add(slot);
-            else if (slot > slotIdx) newReserved.add(slot - 1);
-        });
-        reservedSlotsRef.current = newReserved;
+    
+    // Always launch to the IN pad! 
+    // 1. Re-map reserved slots to shift left
+    const newReserved = new Set<number>();
+    reservedSlotsRef.current.forEach(slot => {
+        if (slot < slotIdx) newReserved.add(slot);
+        else if (slot > slotIdx) newReserved.add(slot - 1);
+    });
+    reservedSlotsRef.current = newReserved;
 
-        // 2. Shift mid-air bouncing ants
-        setJumpAnims(prev => prev.map(ja => {
-            if (ja.isBounce && ja.targetCol > slotIdx) {
-                const newEndPos = getAbsoluteElementCenter('waiting', ja.targetCol - 1);
-                return { ...ja, targetCol: ja.targetCol - 1, endX: newEndPos.x, endY: newEndPos.y };
-            }
-            return ja;
-        }));
-
-        // 3. Shift reserved targets for exiting ants
-        setActiveBlobs(prev => prev.map(a => {
-            if (a.isExiting && a.targetWaitingSlot !== undefined && a.targetWaitingSlot > slotIdx) {
-                return { ...a, targetWaitingSlot: a.targetWaitingSlot - 1 };
-            }
-            return a;
-        }));
-
-        // 4. Launch the clicked ant
-        startJumpAnim(blob, -1, level!.rows, 'waiting', slotIdx, false, target.c, target.r);
-        
-        // 5. Shift sitting ants
-        let newWaitingSlots = [...waitingSlots];
-        newWaitingSlots[slotIdx] = undefined as any;
-        
-        for (let i = slotIdx + 1; i < MAX_WAITING_SLOTS; i++) {
-            if (newWaitingSlots[i]) {
-                const shiftingBlob = newWaitingSlots[i];
-                startJumpAnim(shiftingBlob, i - 1, -1, 'waiting', i, true, -1, -1);
-                newWaitingSlots[i] = undefined as any;
-                reservedSlotsRef.current.add(i - 1); // Protect its new landing spot
-            }
+    // 2. Shift mid-air bouncing ants
+    setJumpAnims(prev => prev.map(ja => {
+        if (ja.isBounce && ja.targetCol > slotIdx) {
+            const newEndPos = getAbsoluteElementCenter('waiting', ja.targetCol - 1);
+            return { ...ja, targetCol: ja.targetCol - 1, endX: newEndPos.x, endY: newEndPos.y };
         }
-        setWaitingSlots(newWaitingSlots);
-        
-        playSound(440, 'square', 0.1);
-    } else { 
-        playSound(220, 'sawtooth', 0.1); 
+        return ja;
+    }));
+
+    // 3. Shift reserved targets for exiting ants
+    setActiveBlobs(prev => prev.map(a => {
+        if (a.isExiting && a.targetWaitingSlot !== undefined && a.targetWaitingSlot > slotIdx) {
+            return { ...a, targetWaitingSlot: a.targetWaitingSlot - 1 };
+        }
+        return a;
+    }));
+
+    // 4. Launch the clicked ant
+    startJumpAnim(blob, -1, level!.rows, 'waiting', slotIdx, false, target ? target.c : -1, target ? target.r : -1);
+    
+    // 5. Shift sitting ants
+    let newWaitingSlots = [...waitingSlots];
+    newWaitingSlots[slotIdx] = undefined as any;
+    
+    for (let i = slotIdx + 1; i < MAX_WAITING_SLOTS; i++) {
+        if (newWaitingSlots[i]) {
+            const shiftingBlob = newWaitingSlots[i];
+            startJumpAnim(shiftingBlob, i - 1, -1, 'waiting', i, true, -1, -1);
+            newWaitingSlots[i] = undefined as any;
+            reservedSlotsRef.current.add(i - 1); // Protect its new landing spot
+        }
     }
+    setWaitingSlots(newWaitingSlots);
+    
+    playSound(440, 'square', 0.1);
   };
 
   // Jump animation pure calculating runner
@@ -486,20 +466,8 @@ export default function App() {
         // Start disappearing animation
         setActiveBlobs(prevAbs => prevAbs.map(a => a.id === id ? { ...a, isDisappearing: true, startTime: performance.now(), duration: 500, moveProgress: 0, prevRow: a.row, prevCol: a.col } : a));
       } else {
-        // Reserve a slot NOW so we know the game is lost before waiting for the animation
-        let targetWaitingSlot = -1;
-        for(let i = 0; i < MAX_WAITING_SLOTS; i++) { 
-            if (!waitingSlots[i] && !reservedSlotsRef.current.has(i)) { 
-                targetWaitingSlot = i; break; 
-            } 
-        }
-        if (targetWaitingSlot !== -1) {
-            reservedSlotsRef.current.add(targetWaitingSlot);
-            setActiveBlobs(prevAbs => prevAbs.map(a => a.id === id ? { ...a, isExiting: true, targetWaitingSlot, startTime: performance.now(), duration: 50, moveProgress: 0, prevRow: a.row, prevCol: a.col } : a));
-        } else {
-            setStatus('lost'); setLossReason('Waiting area is full! No matching colors available.'); playSound(110, 'sawtooth', 0.3);
-            setActiveBlobs(prevAbs => prevAbs.map(a => a.id === id ? { ...a, isDisappearing: true, startTime: performance.now(), duration: 500, moveProgress: 0, prevRow: a.row, prevCol: a.col } : a));
-        }
+        // Delay slot reservation until the ant reaches the jump point at the bottom left
+        setActiveBlobs(prevAbs => prevAbs.map(a => a.id === id ? { ...a, isExiting: true, targetWaitingSlot: undefined, startTime: performance.now(), duration: 50, moveProgress: 0, prevRow: a.row, prevCol: a.col } : a));
       }
   }, [grid, level, waitingSlots, scale]);
 
@@ -553,17 +521,27 @@ export default function App() {
                 }
 
                 if (row === DEST_ROW && col === DEST_COL && currentPassedOut) {
-                    // Reached the jump point above IN pad! Now we bounce to the reserved slot.
-                    const targetWaitingSlot = ant.targetWaitingSlot !== undefined ? ant.targetWaitingSlot : -1;
+                    // Reached the jump point above IN pad! Now we check for a slot and bounce.
+                    let targetWaitingSlot = -1;
+                    for(let i = 0; i < MAX_WAITING_SLOTS; i++) { 
+                        if (!waitingSlots[i] && !reservedSlotsRef.current.has(i)) { 
+                            targetWaitingSlot = i; break; 
+                        } 
+                    }
                     
                     if (targetWaitingSlot !== -1) {
+                        reservedSlotsRef.current.add(targetWaitingSlot);
                         const startPos = getAbsoluteCellCenter(row, col);
                         const endPos = getAbsoluteElementCenter('waiting', targetWaitingSlot);
                         setJumpAnims(prev => [...prev, { id: crypto.randomUUID(), startX: startPos.x, startY: startPos.y, endX: endPos.x, endY: endPos.y, startTime: performance.now(), duration: 500, progress: 0, blob: { color, digit }, targetCol: targetWaitingSlot, targetRow: -1, isBounce: true, finalTargetCol: -1, finalTargetRow: -1 }]);
+                        // Remove ant from grid
+                        setActiveBlobs(prevAbs => prevAbs.filter(a => a.id !== id));
+                    } else {
+                        // Failed to find a slot! Game over.
+                        setStatus('lost'); setLossReason('Waiting area is full! No matching colors available.'); playSound(110, 'sawtooth', 0.3);
+                        // Trigger disappearing animation on failure
+                        setActiveBlobs(prevAbs => prevAbs.map(a => a.id === id ? { ...a, isDisappearing: true, startTime: performance.now(), duration: 500, moveProgress: 0, prevRow: a.row, prevCol: a.col } : a));
                     }
-                    
-                    // Remove ant from grid
-                    setActiveBlobs(prevAbs => prevAbs.filter(a => a.id !== id));
                     return;
                 }
 
