@@ -36,6 +36,7 @@ export default function App() {
   const [jumpAnims, setJumpAnims] = useState<JumpAnimation[]>([]);
   const [dyingTiles, setDyingTiles] = useState<DyingTile[]>([]);
   const [activeCounter, setActiveCounter] = useState(0);
+  const [padAnims, setPadAnims] = useState({ in: 0, out: 0 });
   const [lossReason, setLossReason] = useState<string>('');
   
   // State for dynamic scaling to fit mobile screens
@@ -60,7 +61,7 @@ export default function App() {
         const containerHeight = containerRef.current.clientHeight;
 
         // Add 2 extra cells of padding (1 on each side) to the natural grid size so ants can walk around it
-        const padding = 2 * (CELL_SIZE + GRID_GAP);
+        const padding = 3 * (CELL_SIZE + GRID_GAP);
         const gridNaturalWidth = level.cols * (CELL_SIZE + GRID_GAP) - GRID_GAP + padding;
         const gridNaturalHeight = level.rows * (CELL_SIZE + GRID_GAP) - GRID_GAP + padding;
 
@@ -146,6 +147,7 @@ export default function App() {
     setJumpAnims([]);
     setDyingTiles([]);
     setActiveCounter(0);
+    setPadAnims({ in: 0, out: 0 });
     setLossReason('');
     
     // Clear refs on reset
@@ -234,8 +236,8 @@ export default function App() {
       
       // Calculate logical position on the unscaled grid
       // Add the padding offset (1 cell) to the coordinates
-      const logicalX = (c + 1) * (CELL_SIZE + GRID_GAP) + CELL_SIZE / 2;
-      const logicalY = (r + 1) * (CELL_SIZE + GRID_GAP) + CELL_SIZE / 2;
+      const logicalX = (c + 1.5) * (CELL_SIZE + GRID_GAP) + CELL_SIZE / 2;
+      const logicalY = (r + 1.5) * (CELL_SIZE + GRID_GAP) + CELL_SIZE / 2;
       
       // Scale it and position relative to the canvas on screen
       return { 
@@ -246,7 +248,7 @@ export default function App() {
 
   const startJumpAnim = (blob: Blob, targetCol: number, targetRow: number, source: 'queue' | 'waiting', sourceIdx: number, isBounce: boolean, finalTargetCol: number, finalTargetRow: number) => {
       const startPos = getAbsoluteElementCenter(source, sourceIdx);
-      const endPos = isBounce ? getAbsoluteElementCenter('waiting', targetCol) : getAbsoluteCellCenter(level!.rows - 1, targetCol);
+      const endPos = isBounce ? getAbsoluteElementCenter('waiting', targetCol) : getAbsoluteCellCenter(targetRow, targetCol);
       
       setJumpAnims(prev => [...prev, {
           id: crypto.randomUUID(), startX: startPos.x, startY: startPos.y, endX: endPos.x, endY: endPos.y,
@@ -292,11 +294,52 @@ export default function App() {
     
     const target = findNearestTarget(blob.color);
     if (target) { 
+        // 1. Re-map reserved slots to shift left
+        const newReserved = new Set<number>();
+        reservedSlotsRef.current.forEach(slot => {
+            if (slot < slotIdx) newReserved.add(slot);
+            else if (slot > slotIdx) newReserved.add(slot - 1);
+        });
+        reservedSlotsRef.current = newReserved;
+
+        // 2. Shift mid-air bouncing ants
+        setJumpAnims(prev => prev.map(ja => {
+            if (ja.isBounce && ja.targetCol > slotIdx) {
+                const newEndPos = getAbsoluteElementCenter('waiting', ja.targetCol - 1);
+                return { ...ja, targetCol: ja.targetCol - 1, endX: newEndPos.x, endY: newEndPos.y };
+            }
+            return ja;
+        }));
+
+        // 3. Shift reserved targets for exiting ants
+        setActiveBlobs(prev => prev.map(a => {
+            if (a.isExiting && a.targetWaitingSlot !== undefined && a.targetWaitingSlot > slotIdx) {
+                return { ...a, targetWaitingSlot: a.targetWaitingSlot - 1 };
+            }
+            return a;
+        }));
+
+        // 4. Launch the clicked ant
         startJumpAnim(blob, -1, level!.rows, 'waiting', slotIdx, false, target.c, target.r);
-        setWaitingSlots(prev => { const next = [...prev]; next[slotIdx] = undefined as any; return next; });
-        reservedSlotsRef.current.delete(slotIdx); // Free up the reservation!
+        
+        // 5. Shift sitting ants
+        let newWaitingSlots = [...waitingSlots];
+        newWaitingSlots[slotIdx] = undefined as any;
+        
+        for (let i = slotIdx + 1; i < MAX_WAITING_SLOTS; i++) {
+            if (newWaitingSlots[i]) {
+                const shiftingBlob = newWaitingSlots[i];
+                startJumpAnim(shiftingBlob, i - 1, -1, 'waiting', i, true, -1, -1);
+                newWaitingSlots[i] = undefined as any;
+                reservedSlotsRef.current.add(i - 1); // Protect its new landing spot
+            }
+        }
+        setWaitingSlots(newWaitingSlots);
+        
         playSound(440, 'square', 0.1);
-    } else { playSound(220, 'sawtooth', 0.1); }
+    } else { 
+        playSound(220, 'sawtooth', 0.1); 
+    }
   };
 
   // Jump animation pure calculating runner
@@ -338,7 +381,10 @@ export default function App() {
                   let isEating = false;
                   
                   // If it's a new deployment jump, increment counter immediately!
-                  if (!isBounce) setActiveCounter(c => Math.min(c + 1, MAX_SIMULTANEOUS_ANTS));
+                  if (!isBounce) {
+                      setActiveCounter(c => Math.min(c + 1, MAX_SIMULTANEOUS_ANTS));
+                      setPadAnims(prev => ({ ...prev, in: performance.now() }));
+                  }
                   
                   if (targetRow >= 0 && targetRow < level!.rows && targetCol >= 0 && targetCol < level!.cols) {
                       const landingTile = newGrid[targetRow][targetCol];
@@ -501,6 +547,7 @@ export default function App() {
                 if (row === level!.rows && col === level!.cols && !currentPassedOut) {
                     // Counter decrement check: If it steps on the OUT pad, remove from active count
                     setActiveCounter(c => Math.max(0, c - 1));
+                    setPadAnims(prev => ({ ...prev, out: performance.now() }));
                     currentPassedOut = true;
                     
                 }
@@ -814,57 +861,55 @@ export default function App() {
       ctx.save();
       ctx.scale(scale, scale);
       
-      // Translate the origin so the grid is centered, leaving a 1-cell border for exiting ants
-      ctx.translate(CELL_SIZE + GRID_GAP, CELL_SIZE + GRID_GAP);
+      // Translate the origin so the grid is centered, with 1.5 cell border for padding
+      ctx.translate((CELL_SIZE + GRID_GAP) * 1.5, (CELL_SIZE + GRID_GAP) * 1.5);
 
-      // Draw the blocked boundaries (Top, Left, Right) as a subtle, gradual shadow
-      // Widened to encompass the IN and OUT buttons
+      // Draw the U-shaped Path connecting IN to OUT (Left, Top, Right sides)
       const offset = GRID_GAP / 2 + 10;
-      const leftX = -1 * (CELL_SIZE + GRID_GAP) - offset + 6; 
-      const rightX = level.cols * (CELL_SIZE + GRID_GAP) + CELL_SIZE + offset - 6;
-      const topY = -offset;
       
-      // Bottom goes just past the IN/OUT buttons
-      const bottomY = level.rows * (CELL_SIZE + GRID_GAP) + CELL_SIZE + offset - 6;
-      const cornerRadius = 30;
+      // Calculate center lines for the path (aligning with IN and OUT pads)
+      const inCx = -1 * (CELL_SIZE + GRID_GAP) + CELL_SIZE / 2;
+      const outCx = level.cols * (CELL_SIZE + GRID_GAP) + CELL_SIZE / 2;
       
-      ctx.beginPath();
-      ctx.moveTo(leftX, bottomY);
-      ctx.lineTo(leftX, topY + cornerRadius);
-      ctx.arcTo(leftX, topY, leftX + cornerRadius, topY, cornerRadius);
-      ctx.lineTo(rightX - cornerRadius, topY);
-      ctx.arcTo(rightX, topY, rightX, topY + cornerRadius, cornerRadius);
-      ctx.lineTo(rightX, bottomY);
+      const pathLeft = inCx;
+      const pathRight = outCx;
+      const pathTop = -1 * (CELL_SIZE + GRID_GAP) + CELL_SIZE / 2;
+      const pathBottomLeftY = (level.rows - 1) * (CELL_SIZE + GRID_GAP) + CELL_SIZE / 2;
+      const pathBottomRightY = level.rows * (CELL_SIZE + GRID_GAP) + CELL_SIZE / 2;
       
+      const cornerRadius = 40;
+
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      
-      const shadowSteps = 12;
-      for (let i = shadowSteps; i >= 1; i--) {
-          ctx.lineWidth = i * 2.5;
-          const opacity = 0.08 * Math.pow(1 - (i / shadowSteps), 2.5);
-          ctx.strokeStyle = `rgba(148, 163, 184, ${opacity})`;
-          ctx.stroke();
-      }
 
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
-      ctx.stroke();
-
-      // Draw a subtle "street" line connecting the bottom edges
+      // 1. Draw thick, soft road base
       ctx.beginPath();
-      ctx.moveTo(leftX, bottomY);
-      ctx.lineTo(rightX, bottomY);
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
-      ctx.stroke();
-
+      ctx.moveTo(pathLeft, pathBottomLeftY); // Start above IN pad
+      ctx.lineTo(pathLeft, pathTop + cornerRadius); // Up the left side
+      ctx.arcTo(pathLeft, pathTop, pathLeft + cornerRadius, pathTop, cornerRadius); // Top-left corner
+      ctx.lineTo(pathRight - cornerRadius, pathTop); // Across the top
+      ctx.arcTo(pathRight, pathTop, pathRight, pathTop + cornerRadius, cornerRadius); // Top-right corner
+      ctx.lineTo(pathRight, pathBottomRightY); // Down encompassing OUT pad
       
-
-      // Add a very faint inner highlight to give it a rim/bevel feel
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+      ctx.lineWidth = CELL_SIZE; // Width of an ant path
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.4)'; // Soft grey runway base
       ctx.stroke();
+
+      // 2. Draw outer edges of the path (like curbs)
+      ctx.lineWidth = CELL_SIZE + 4;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)'; // Darker faint edge
+      ctx.stroke();
+      
+      // Restore path to draw inner details
+      ctx.beginPath();
+      ctx.moveTo(pathLeft, pathBottomLeftY);
+      ctx.lineTo(pathLeft, pathTop + cornerRadius);
+      ctx.arcTo(pathLeft, pathTop, pathLeft + cornerRadius, pathTop, cornerRadius);
+      ctx.lineTo(pathRight - cornerRadius, pathTop);
+      ctx.arcTo(pathRight, pathTop, pathRight, pathTop + cornerRadius, cornerRadius);
+      ctx.lineTo(pathRight, pathBottomRightY);
+
+      // 3. (Dashed center line removed per user request)
 
       grid.forEach((rowTiles, r) => {
         rowTiles.forEach((tile, c) => {
@@ -894,21 +939,38 @@ export default function App() {
           const inCx = inPx + CELL_SIZE / 2;
           const inCy = inPy + CELL_SIZE / 2;
           
-          ctx.beginPath();
-          ctx.arc(inCx, inCy, CELL_SIZE / 2 - 2, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(74, 222, 128, 0.15)'; // Faint green fill
-          ctx.fill();
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = '#4ade80';
-          ctx.setLineDash([4, 4]);
-          ctx.stroke();
-          ctx.setLineDash([]);
+          // Animate IN pad
+          const now = performance.now();
+          const inAnimProgress = Math.min((now - padAnims.in) / 300, 1);
+          const inPulse = inAnimProgress < 1 ? Math.sin(inAnimProgress * Math.PI) : 0;
+          const inRadius = (CELL_SIZE / 2 - 2) + (inPulse * 4);
           
-          ctx.fillStyle = '#16a34a';
-          ctx.font = '800 13px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('IN', inCx, inCy + 1);
+          if (inPulse > 0) {
+             ctx.beginPath();
+             ctx.arc(inCx, inCy, inRadius + 4, 0, Math.PI * 2);
+             ctx.fillStyle = `rgba(74, 222, 128, ${0.3 * (1 - inAnimProgress)})`; // expanding green halo
+             ctx.fill();
+          }
+
+          ctx.beginPath();
+          ctx.arc(inCx, inCy, inRadius, 0, Math.PI * 2);
+          ctx.fillStyle = inPulse > 0 ? 'rgba(74, 222, 128, 0.4)' : 'rgba(74, 222, 128, 0.15)'; // Faint green fill, gets brighter
+          ctx.fill();
+          ctx.lineWidth = 2 + (inPulse * 2);
+          ctx.strokeStyle = '#4ade80';
+          ctx.stroke(); // Solid line
+          
+          ctx.lineWidth = 4 + inPulse;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(inCx - 6, inCy);
+          ctx.lineTo(inCx + 8, inCy);
+          ctx.lineTo(inCx + 2, inCy - 6);
+          ctx.moveTo(inCx + 8, inCy);
+          ctx.lineTo(inCx + 2, inCy + 6);
+          ctx.strokeStyle = '#16a34a';
+          ctx.stroke();
 
           // OUT Pad (Evacuation Zone)
           const outPx = level.cols * (CELL_SIZE + GRID_GAP);
@@ -916,21 +978,47 @@ export default function App() {
           const outCx = outPx + CELL_SIZE / 2;
           const outCy = outPy + CELL_SIZE / 2;
           
-          ctx.beginPath();
-          ctx.arc(outCx, outCy, CELL_SIZE / 2 - 2, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(248, 113, 113, 0.15)'; // Faint red fill
-          ctx.fill();
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = '#f87171';
-          ctx.setLineDash([4, 4]);
-          ctx.stroke();
-          ctx.setLineDash([]);
+          // Animate OUT pad
+          const outAnimProgress = Math.min((now - padAnims.out) / 300, 1);
+          const outPulse = outAnimProgress < 1 ? Math.sin(outAnimProgress * Math.PI) : 0;
+          const outRadius = (CELL_SIZE / 2 - 2) + (outPulse * 4);
+
+          if (outPulse > 0) {
+             ctx.beginPath();
+             ctx.arc(outCx, outCy, outRadius + 4, 0, Math.PI * 2);
+             ctx.fillStyle = `rgba(248, 113, 113, ${0.3 * (1 - outAnimProgress)})`; // expanding red halo
+             ctx.fill();
+          }
           
-          ctx.fillStyle = '#dc2626';
-          ctx.font = '800 12px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('OUT', outCx, outCy + 1);
+          ctx.beginPath();
+          ctx.arc(outCx, outCy, outRadius, 0, Math.PI * 2);
+          ctx.fillStyle = outPulse > 0 ? 'rgba(248, 113, 113, 0.4)' : 'rgba(248, 113, 113, 0.15)'; // Faint red fill, gets brighter
+          ctx.fill();
+          ctx.lineWidth = 2 + (outPulse * 2);
+          ctx.strokeStyle = '#f87171';
+          ctx.stroke(); // Solid line
+          
+          ctx.lineWidth = 4 + outPulse;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(outCx, outCy + 6);
+          ctx.lineTo(outCx, outCy - 8);
+          ctx.lineTo(outCx - 6, outCy - 2);
+          ctx.moveTo(outCx, outCy - 8);
+          ctx.lineTo(outCx + 6, outCy - 2);
+          ctx.strokeStyle = '#dc2626';
+          ctx.stroke(); // Solid linectx.lineWidth = 4;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(outCx, outCy + 6);
+          ctx.lineTo(outCx, outCy - 8);
+          ctx.lineTo(outCx - 6, outCy - 2);
+          ctx.moveTo(outCx, outCy - 8);
+          ctx.lineTo(outCx + 6, outCy - 2);
+          ctx.strokeStyle = '#dc2626';
+          ctx.stroke();
       }
       
       // Draw dying tiles
@@ -1057,7 +1145,7 @@ export default function App() {
     let animationId: number;
     const loop = () => { render(); animationId = requestAnimationFrame(loop); }; loop();
     return () => cancelAnimationFrame(animationId);
-  }, [grid, activeBlobs, level, status, jumpAnims, scale, dyingTiles]);
+  }, [grid, activeBlobs, level, status, jumpAnims, scale, dyingTiles, padAnims]);
 
   const navHandlers = {
     onStartClick: () => setStatus('level_select'),
@@ -1098,9 +1186,7 @@ export default function App() {
         </button>
         <div className="flex flex-col items-center">
           <h1 className="text-xl font-black text-slate-800 tracking-tight leading-none">Level {currentLevelNumber}</h1>
-          <span className={`text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full mt-1 ${activeCounter >= MAX_SIMULTANEOUS_ANTS ? 'bg-red-100 text-red-600' : 'bg-blue-100 text-blue-600'}`}>
-             Traffic: {activeCounter} / {MAX_SIMULTANEOUS_ANTS}
-          </span>
+          
         </div>
         <button onClick={() => initLevel(currentLevelNumber)} className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-sm text-blue-500 hover:bg-blue-50 transition-colors">
             <RotateCcw size={18} />
@@ -1109,7 +1195,7 @@ export default function App() {
 
       {jumpAnims.map(anim => (
         <div key={anim.id} className="fixed inset-0 pointer-events-none" style={{ zIndex: 9999 }}>
-            <motion.div style={{ position: 'absolute', left: 0, top: 0, x: anim.startX + (anim.endX - anim.startX) * anim.progress - 23, y: anim.startY + (anim.endY - anim.startY) * anim.progress - Math.sin(anim.progress * Math.PI) * 100 - 30, scale: 1.0 - (anim.progress * 0.55) + (Math.sin(anim.progress * Math.PI) * 0.3) }}>
+            <motion.div style={{ position: 'absolute', left: 0, top: 0, x: anim.startX + (anim.endX - anim.startX) * anim.progress - 23, y: anim.startY + (anim.endY - anim.startY) * anim.progress - Math.sin(anim.progress * Math.PI) * 100 - 30, scale: 1.0 - (anim.progress * 0.25) + (Math.sin(anim.progress * Math.PI) * 0.3) }}>
                 <AntSVG color={anim.blob.color} digit={anim.blob.digit} scale={1} />
             </motion.div>
         </div>
@@ -1120,15 +1206,21 @@ export default function App() {
           {/* We set the canvas logical dimensions based on scale, so the browser lays it out properly centered */}
           <canvas 
              ref={canvasRef} 
-             width={(level.cols * (CELL_SIZE + GRID_GAP) - GRID_GAP + 2 * (CELL_SIZE + GRID_GAP)) * scale} 
-             height={(level.rows * (CELL_SIZE + GRID_GAP) - GRID_GAP + 2 * (CELL_SIZE + GRID_GAP)) * scale} 
+             width={(level.cols * (CELL_SIZE + GRID_GAP) - GRID_GAP + 3 * (CELL_SIZE + GRID_GAP)) * scale} 
+             height={(level.rows * (CELL_SIZE + GRID_GAP) - GRID_GAP + 3 * (CELL_SIZE + GRID_GAP)) * scale} 
              className="touch-none z-10" 
              style={{ position: 'relative', zIndex: 10, overflow: 'visible' }} 
           />
         </div>
       </div>
 
-      <div className="w-full max-w-md bg-white/60 backdrop-blur-md p-2 sm:p-3 rounded-[1.25rem] sm:rounded-[1.5rem] shadow-sm border border-white flex justify-center z-0 relative overflow-x-auto no-scrollbar shrink-0 mt-6">
+            <div className="w-full max-w-md flex justify-center z-10 relative mt-4 mb-1">
+         <span className={`text-[12px] font-black tracking-[0.2em] drop-shadow-sm ${activeCounter >= MAX_SIMULTANEOUS_ANTS ? 'text-red-400' : 'text-blue-400'} transition-colors duration-300 z-20 opacity-80`}>
+            {activeCounter} / {MAX_SIMULTANEOUS_ANTS}
+         </span>
+      </div>
+      
+      <div className="w-full max-w-md bg-white/60 backdrop-blur-md p-2 sm:p-3 rounded-[1.25rem] sm:rounded-[1.5rem] shadow-sm border border-white flex justify-center z-0 relative overflow-x-auto no-scrollbar shrink-0">
          <div className="flex gap-2 sm:gap-[8px] justify-center w-max min-w-full px-2">
           {Array.from({ length: MAX_WAITING_SLOTS }).map((_, idx) => {
             const blob = waitingSlots[idx];
