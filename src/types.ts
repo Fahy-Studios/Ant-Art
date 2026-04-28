@@ -11,6 +11,7 @@ export interface Blob {
   id?: string;
   color: string;
   digit: number;
+  isHidden?: boolean;
 }
 
 export interface Level {

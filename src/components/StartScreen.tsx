@@ -6,13 +6,14 @@ interface StartScreenProps {
   onStart: () => void;
   onContentCreator: () => void;
   currentLevel: number;
+  coins: number;
+  hearts: number;
+  onOpenShop: () => void;
 }
 
-export const StartScreen = ({ onStart, onContentCreator, currentLevel }: StartScreenProps) => {
+export const StartScreen = ({ onStart, onContentCreator, currentLevel, coins, hearts, onOpenShop }: StartScreenProps) => {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSoundOn, setIsSoundOn] = useState(true);
-  const [hearts] = useState(5);
-  const [coins] = useState(1250);
 
   return (
     <div className="fixed inset-0 bg-[#eff6ff] text-slate-800 font-sans flex flex-col p-6 pb-24 select-none relative overflow-hidden">
@@ -47,8 +48,11 @@ export const StartScreen = ({ onStart, onContentCreator, currentLevel }: StartSc
             <div className="w-8 h-8 rounded-full bg-amber-100 flex items-center justify-center text-amber-500 border border-amber-200 shadow-sm">
               <Coins size={16} fill="currentColor" />
             </div>
-            <span className="text-sm font-bold text-slate-700">{coins}</span>
-            <button className="w-6 h-6 bg-amber-500 rounded-full flex items-center justify-center text-white shadow-sm active:scale-90 transition-transform">
+            <span className="text-sm font-bold text-slate-700">{coins.toLocaleString()}</span>
+            <button 
+              onClick={onOpenShop}
+              className="w-6 h-6 bg-amber-500 rounded-full flex items-center justify-center text-white shadow-sm active:scale-90 transition-transform"
+            >
               <Plus size={14} strokeWidth={3} />
             </button>
           </div>

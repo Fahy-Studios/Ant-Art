@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Level } from '../types';
 import { Trash2 } from 'lucide-react';
 import { generateLevel } from '../generator';
 import { LEVEL_GRIDS, COLOR_MAP } from '../levels';
@@ -17,25 +18,104 @@ export const ContentCreator = ({ onBack }: ContentCreatorProps) => {
   const [levels, setLevels] = useState<string[][][]>([]);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [uploadedQueues, setUploadedQueues] = useState<any>(null);
   
   const colors = ['#4ade80', '#f472b6', '#fbbf24', '#60a5fa', '#a855f7', ''];
   // We exclude the empty color (index 5) for random drawing
   const randomColors = colors.slice(0, 5);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     // Parse LEVEL_GRIDS to raw color arrays
-    const parsedLevels = LEVEL_GRIDS.map(levelStrArray => {
-      return levelStrArray.map(rowStr => {
-        return rowStr.split(' ').map(char => COLOR_MAP[char] || '');
-      });
-    });
+    const parsedLevels = LEVEL_GRIDS.map(levelItem => {
+      if (Array.isArray(levelItem)) {
+        return levelItem.map(rowStr => {
+          return rowStr.split(' ').map(char => COLOR_MAP[char] || '');
+        });
+      } else if (levelItem && levelItem.gridColors) {
+        const reverseColorMap: Record<string, string> = {
+            "R": "#ef4444", "red": "#ef4444",
+            "B": "#3b82f6", "blue": "#3b82f6",
+            "G": "#10b981", "green": "#10b981",
+            "Y": "#fbbf24", "yellow": "#fbbf24",
+            "P": "#a855f7", "purple": "#a855f7",
+            "apricot": "#f472b6" 
+        };
+        return levelItem.gridColors.map((row: string[]) => {
+          return row.map((char: string) => {
+            if (!char || char === '0' || char === 'BLANK' || char === '') return '';
+            return reverseColorMap[char] || COLOR_MAP[char] || '#4ade80';
+          });
+        });
+      }
+      return [];
+    }).filter(level => level.length > 0);
     setLevels(parsedLevels);
   }, []);
+
+  
+  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const json = JSON.parse(e.target?.result as string) as import('../types').Level;
+        
+        if (!json.rows || !json.cols || !json.gridColors) {
+          alert('Invalid level JSON: missing rows, cols, or gridColors');
+          return;
+        }
+
+        setRows(json.rows);
+        setCols(json.cols);
+        if (json.queues) {
+            setUploadedQueues(json.queues);
+        } else {
+            setUploadedQueues(null);
+        }
+
+        // Map imported colors to the creator's hex format
+        const newGrid = Array(json.rows).fill(null).map(() => Array(json.cols).fill(''));
+        
+        const reverseColorMap: Record<string, string> = {
+            "R": "#ef4444", "red": "#ef4444",
+            "B": "#3b82f6", "blue": "#3b82f6",
+            "G": "#10b981", "green": "#10b981",
+            "Y": "#fbbf24", "yellow": "#fbbf24",
+            "P": "#a855f7", "purple": "#a855f7",
+            "apricot": "#f472b6" 
+        };
+
+        for(let r=0; r<json.rows; r++) {
+            for(let c=0; c<json.cols; c++) {
+                let cell = json.gridColors[r][c];
+                if (!cell || cell === '0' || cell === 'BLANK' || cell === '') {
+                    newGrid[r][c] = '';
+                } else {
+                    newGrid[r][c] = reverseColorMap[cell] || '#4ade80';
+                }
+            }
+        }
+
+        setGrid(newGrid);
+        setEditingIndex(null);
+        setShowLevel(true);
+      } catch (err) {
+        console.error('Error parsing JSON:', err);
+        alert('Failed to parse JSON file');
+      }
+    };
+    reader.readAsText(file);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
 
   const initGrid = () => {
     const newGrid = Array(rows).fill(null).map(() => Array(cols).fill(''));
     setGrid(newGrid);
     setEditingIndex(null);
+    setUploadedQueues(null);
     setShowLevel(true);
   };
 
@@ -198,7 +278,8 @@ export const ContentCreator = ({ onBack }: ContentCreatorProps) => {
             },
             body: JSON.stringify({
                 level: formattedGrid,
-                index: editingIndex
+                index: editingIndex,
+                queues: uploadedQueues
             })
         });
 
@@ -250,9 +331,22 @@ export const ContentCreator = ({ onBack }: ContentCreatorProps) => {
                <input type="number" value={levelDifficulty} onChange={e => setLevelDifficulty(Number(e.target.value))} className="w-full border rounded p-2" min={1} max={100} />
             </div>
 
-            <button onClick={initGrid} className="bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-4 rounded-xl mt-2 transition-colors">
-              Create Empty Grid
-            </button>
+            <div className="flex gap-4 mt-2">
+              <button onClick={initGrid} className="flex-1 bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-4 rounded-xl transition-colors">
+                Create Empty Grid
+              </button>
+              
+              <button onClick={() => fileInputRef.current?.click()} className="flex-1 bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-3 px-4 rounded-xl transition-colors">
+                Upload JSON
+              </button>
+              <input 
+                 type="file" 
+                 accept=".json" 
+                 ref={fileInputRef} 
+                 onChange={handleFileUpload} 
+                 className="hidden" 
+              />
+            </div>
           </div>
           
           <div className="bg-white p-6 rounded-2xl shadow-sm flex flex-col gap-4">

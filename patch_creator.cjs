@@ -1,103 +1,88 @@
 const fs = require('fs');
-let content = fs.readFileSync('src/components/ContentCreator.tsx', 'utf8');
+let creatorPath = 'src/components/ContentCreator.tsx';
+let code = fs.readFileSync(creatorPath, 'utf-8');
 
-const importReplacement = `import { Trash2 } from 'lucide-react';
-import { generateLevel } from '../generator';`;
-content = content.replace(`import { generateLevel } from '../generator';`, importReplacement);
+// Add queues state
+const addQueueRegex = /const \[isSaving, setIsSaving\] = useState\(false\);/;
+code = code.replace(addQueueRegex, `const [isSaving, setIsSaving] = useState(false);\n  const [uploadedQueues, setUploadedQueues] = useState<any>(null);`);
 
-const methodStr = `
-  const handleDeleteLevel = async (index: number) => {
-    if (!window.confirm(\`Are you sure you want to delete Level \${index + 1}?\`)) {
-      return;
-    }
-    
-    try {
-        const response = await fetch('/api/delete-level', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({ index })
-        });
+// Reset queues on new level
+const initGridRegex = /const initGrid = \(\) => \{[\s\S]*?setShowLevel\(true\);\n  \};/;
+code = code.replace(initGridRegex, `const initGrid = () => {
+    const newGrid = Array(rows).fill(null).map(() => Array(cols).fill(''));
+    setGrid(newGrid);
+    setEditingIndex(null);
+    setUploadedQueues(null);
+    setShowLevel(true);
+  };`);
 
-        const data = await response.json();
+// Append upload logic inside handleFileUpload
+const uploadLogic = `
+  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const json = JSON.parse(e.target?.result as string) as import('../types').Level;
         
-        if (data.success) {
-            alert('Level deleted successfully!');
-            setLevels(levels.filter((_, i) => i !== index));
-            if (editingIndex === index) {
-                setShowLevel(false);
-                setEditingIndex(null);
-            }
-        } else {
-            console.error('Delete failed:', data.error);
-            alert('Failed to delete level. Check console for details.');
+        if (!json.rows || !json.cols || !json.gridColors) {
+          alert('Invalid level JSON: missing rows, cols, or gridColors');
+          return;
         }
-    } catch(err) {
-        console.error('Network error while deleting:', err);
-        alert('Network error while deleting level.');
-    }
+
+        setRows(json.rows);
+        setCols(json.cols);
+        if (json.queues) {
+            setUploadedQueues(json.queues);
+        } else {
+            setUploadedQueues(null);
+        }
+
+        // Map imported colors to the creator's hex format
+        const newGrid = Array(json.rows).fill(null).map(() => Array(json.cols).fill(''));
+        
+        const reverseColorMap: Record<string, string> = {
+            "R": "#ef4444", "red": "#ef4444",
+            "B": "#3b82f6", "blue": "#3b82f6",
+            "G": "#10b981", "green": "#10b981",
+            "Y": "#fbbf24", "yellow": "#fbbf24",
+            "P": "#a855f7", "purple": "#a855f7",
+            "apricot": "#f472b6" 
+        };
+
+        for(let r=0; r<json.rows; r++) {
+            for(let c=0; c<json.cols; c++) {
+                let cell = json.gridColors[r][c];
+                if (!cell || cell === '0' || cell === 'BLANK' || cell === '') {
+                    newGrid[r][c] = '';
+                } else {
+                    newGrid[r][c] = reverseColorMap[cell] || '#4ade80';
+                }
+            }
+        }
+
+        setGrid(newGrid);
+        setEditingIndex(null);
+        setShowLevel(true);
+      } catch (err) {
+        console.error('Error parsing JSON:', err);
+        alert('Failed to parse JSON file');
+      }
+    };
+    reader.readAsText(file);
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 `;
 
-content = content.replace(`  const handleAutoColor = () => {`, methodStr + `\n  const handleAutoColor = () => {`);
+const fileUploadRefRegex = /const handleFileUpload = \(event: React.ChangeEvent<HTMLInputElement>\) => \{[\s\S]*?if \(fileInputRef\.current\) fileInputRef\.current\.value = '';\n  \};/;
+code = code.replace(fileUploadRefRegex, uploadLogic.trim());
 
-const existingButtons = `                {levels.map((_, idx) => (
-                    <button 
-                       key={idx}
-                       onClick={() => loadLevel(idx)}
-                       className="text-left px-4 py-3 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors font-medium"
-                    >
-                        Level {idx + 1}
-                    </button>
-                ))}`;
+// Pass queues to save backend
+const apiBodyRegex = /level: formattedGrid,\n                index: editingIndex/;
+code = code.replace(apiBodyRegex, `level: formattedGrid,
+                index: editingIndex,
+                queues: uploadedQueues`);
 
-const newButtons = `                {levels.map((_, idx) => (
-                    <div key={idx} className="flex gap-2">
-                        <button 
-                           onClick={() => loadLevel(idx)}
-                           className="flex-1 text-left px-4 py-3 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors font-medium"
-                        >
-                            Level {idx + 1}
-                        </button>
-                        <button 
-                            onClick={(e) => { e.stopPropagation(); handleDeleteLevel(idx); }}
-                            className="px-4 py-3 bg-red-50 hover:bg-red-100 text-red-500 border border-red-200 rounded-xl transition-colors flex items-center justify-center"
-                            title="Delete Level"
-                        >
-                            <Trash2 size={20} />
-                        </button>
-                    </div>
-                ))}`;
-
-content = content.replace(existingButtons, newButtons);
-
-const saveButtons = `            <button 
-               onClick={handleSaveLevel} 
-               disabled={isSaving}
-               className={\`\${isSaving ? 'bg-slate-400' : 'bg-green-500 hover:bg-green-600'} text-white font-bold py-3 px-8 rounded-xl shadow-sm flex items-center gap-2\`}
-            >
-                <span>{isSaving ? 'Saving...' : (editingIndex !== null ? 'Update Level' : 'Save as New Level')}</span>
-            </button>`;
-
-const newSaveButtons = `            <div className="flex gap-4">
-                <button 
-                   onClick={handleSaveLevel} 
-                   disabled={isSaving}
-                   className={\`\${isSaving ? 'bg-slate-400' : 'bg-green-500 hover:bg-green-600'} text-white font-bold py-3 px-8 rounded-xl shadow-sm flex items-center gap-2\`}
-                >
-                    <span>{isSaving ? 'Saving...' : (editingIndex !== null ? 'Update Level' : 'Save as New Level')}</span>
-                </button>
-                {editingIndex !== null && (
-                    <button 
-                       onClick={() => handleDeleteLevel(editingIndex)}
-                       className="bg-red-500 hover:bg-red-600 text-white font-bold py-3 px-8 rounded-xl shadow-sm flex items-center gap-2"
-                    >
-                        <span>Delete Level</span>
-                    </button>
-                )}
-            </div>`;
-
-content = content.replace(saveButtons, newSaveButtons);
-
-fs.writeFileSync('src/components/ContentCreator.tsx', content, 'utf8');
+fs.writeFileSync(creatorPath, code);

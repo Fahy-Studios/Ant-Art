@@ -3,7 +3,6 @@ import confetti from 'canvas-confetti';
 
 export const CELL_SIZE = 50;
 export const GRID_GAP = 6;
-export const MAX_WAITING_SLOTS = 5;
 
 /**
  * Adjusts the brightness of a hex color.

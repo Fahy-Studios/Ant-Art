@@ -1,5 +1,5 @@
 import { Blob, Level } from './types';
-import { LEVEL_GRIDS, COLOR_MAP } from './levels';
+import { LEVEL_GRIDS, COLOR_MAP, LEVEL_10_DATA, LEVEL_1_DATA } from './levels';
 import { countSolutions } from './solver';
 import { getLevelConfig } from './levelProgression';
 
@@ -101,7 +101,15 @@ export function generateLevel(levelIndex: number, seed?: number): Level {
   const actualSeed = seed ?? Math.floor(Math.random() * 1000000);
   const random = mulberry32(actualSeed);
 
-  // If it's one of the manual levels, use the existing logic
+  // Hardcoded manual levels
+  if (levelIndex === 1) {
+      return JSON.parse(JSON.stringify(LEVEL_1_DATA));
+  }
+  if (levelIndex === 10) {
+      return JSON.parse(JSON.stringify(LEVEL_10_DATA));
+  }
+
+  // If it's one of the manual levels (from LEVEL_GRIDS), use the existing logic
   if (levelIndex <= LEVEL_GRIDS.length) {
     return generateManualLevel(levelIndex, random);
   }
@@ -208,8 +216,16 @@ function generateCandidateLevel(levelIndex: number, seed: number): Level {
       if (grid[r][c] === "") grid[r][c] = "0";
     }
   }
+
+  // Randomly pick some ants to be hidden (2 to 4)
+  const numHidden = 2 + Math.floor(random() * 3); // 2, 3, or 4
+  const hiddenIndices = new Set<number>();
+  while (hiddenIndices.size < Math.min(numHidden, solutionAnts.length)) {
+      hiddenIndices.add(Math.floor(random() * solutionAnts.length));
+  }
+
   solutionAnts.forEach((ant, i) => {
-    queues[i % 3].push(ant);
+    queues[i % 3].push({ ...ant, isHidden: hiddenIndices.has(i) });
   });
 
   return {
@@ -226,6 +242,27 @@ function generateCandidateLevel(levelIndex: number, seed: number): Level {
  */
 function generateManualLevel(levelIndex: number, random: () => number): Level {
   const rawGrid = LEVEL_GRIDS[levelIndex - 1];
+
+  // If the level is a full JSON object (uploaded directly), just return it!
+  if (typeof rawGrid === 'object' && !Array.isArray(rawGrid) && rawGrid.queues) {
+    // Ensure the ID matches the current level index
+    rawGrid.id = levelIndex;
+    return JSON.parse(JSON.stringify(rawGrid));
+  }
+
+  // If the level is a full JSON object (uploaded directly), just return it!
+  if (typeof rawGrid === 'object' && !Array.isArray(rawGrid) && rawGrid.queues) {
+    // Ensure the ID matches the current level index
+    rawGrid.id = levelIndex;
+    return JSON.parse(JSON.stringify(rawGrid));
+  }
+
+  // If the level is a full JSON object (uploaded directly), just return it!
+  if (typeof rawGrid === 'object' && !Array.isArray(rawGrid) && rawGrid.queues) {
+    // Ensure the ID matches the current level index
+    rawGrid.id = levelIndex;
+    return JSON.parse(JSON.stringify(rawGrid));
+  }
   const gridMatrix = rawGrid.map(row => row.trim().split(/\s+/));
   const rows = gridMatrix.length;
   const cols = gridMatrix[0].length;
@@ -268,8 +305,16 @@ function generateManualLevel(levelIndex: number, random: () => number): Level {
   );
 
   const queues: Blob[][] = [[], [], []];
+  
+  // Randomly pick some ants to be hidden (2 to 4)
+  const numHidden = 2 + Math.floor(random() * 3); // 2, 3, or 4
+  const hiddenIndices = new Set<number>();
+  while (hiddenIndices.size < Math.min(numHidden, generatedAnts.length)) {
+      hiddenIndices.add(Math.floor(random() * generatedAnts.length));
+  }
+
   generatedAnts.forEach((ant, i) => {
-    queues[i % 3].push({ color: ant.color, digit: ant.digit });
+    queues[i % 3].push({ color: ant.color, digit: ant.digit, isHidden: hiddenIndices.has(i) });
   });
 
   return { id: levelIndex, rows, cols, queues, gridColors: mappedGridColors };

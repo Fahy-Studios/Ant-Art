@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { ShoppingBag, Play, Star } from 'lucide-react';
+import { ShoppingBag, Play, PlusCircle } from 'lucide-react';
 
 interface BottomNavProps {
   onStartClick: () => void;
@@ -48,13 +48,13 @@ export const BottomNav: React.FC<BottomNavProps> = ({
           </div>
         </div>
 
-        {/* Extra Tab (XX) */}
+        {/* Extra Tab (Slot +) */}
         <button 
           onClick={onExtraClick}
           className={`flex flex-col items-center justify-center transition-all duration-300 ${activeTab === 'extra' ? 'text-blue-600 scale-110' : 'text-slate-400 hover:text-slate-600'}`}
         >
-          <Star size={24} strokeWidth={2.5} />
-          <span className="text-[10px] font-bold mt-1 uppercase tracking-wider">XX</span>
+          <PlusCircle size={24} strokeWidth={2.5} className="text-green-500" />
+          <span className="text-[10px] font-bold mt-1 uppercase tracking-wider">Slot +</span>
         </button>
 
         {/* Subtle highlight for active tab */}

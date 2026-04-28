@@ -1,0 +1,55 @@
+{
+  "coinPacks": [
+    { "id": "pack_1k", "amount": 1000, "price": 1.341, "icon": "🪙" },
+    { "id": "pack_5k", "amount": 5000, "price": 5.365, "icon": "💰" },
+    { "id": "pack_10k", "amount": 10000, "price": 9.99, "icon": "💸" },
+    { "id": "pack_25k", "amount": 25000, "price": 19.99, "icon": "🏦" },
+    { "id": "pack_50k", "amount": 50000, "price": 34.99, "icon": "👑" },
+    { "id": "pack_100k", "amount": 100000, "price": 59.99, "icon": "💎" }
+  ],
+  "bundles": [
+    {
+      "id": "bundle_small",
+      "name": "Small Bundle",
+      "coins": 5000,
+      "boosters": {
+        "add": 1,
+        "hand": 1,
+        "shuffle": 1,
+        "special": 1
+      },
+      "unlimitedLivesHours": 2,
+      "price": 6.707,
+      "theme": "blue"
+    },
+    {
+      "id": "bundle_medium",
+      "name": "Medium Bundle",
+      "coins": 10000,
+      "boosters": {
+        "add": 2,
+        "hand": 2,
+        "shuffle": 2,
+        "special": 2
+      },
+      "unlimitedLivesHours": 2,
+      "price": 12.99,
+      "theme": "purple"
+    },
+    {
+      "id": "bundle_ultra",
+      "name": "Ultra Bundle",
+      "coins": 25000,
+      "boosters": {
+        "add": 5,
+        "hand": 5,
+        "shuffle": 5,
+        "special": 5
+      },
+      "unlimitedLivesHours": 6,
+      "price": 24.99,
+      "theme": "gold",
+      "isBestOffer": true
+    }
+  ]
+}

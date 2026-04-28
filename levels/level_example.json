@@ -1,0 +1,21 @@
+{
+  "id": 1,
+  "rows": 5,
+  "cols": 5,
+  "queues": [
+    [
+      { "id": "b1", "color": "red", "digit": 3, "isHidden": false },
+      { "id": "b2", "color": "blue", "digit": 2, "isHidden": false }
+    ],
+    [
+      { "id": "b3", "color": "green", "digit": 1, "isHidden": true }
+    ]
+  ],
+  "gridColors": [
+    ["0", "0", "0", "0", "0"],
+    ["0", "red", "red", "0", "0"],
+    ["0", "red", "blue", "0", "0"],
+    ["0", "0", "0", "green", "0"],
+    ["0", "0", "0", "0", "0"]
+  ]
+}

@@ -1,0 +1,11 @@
+const fs = require('fs');
+let code = fs.readFileSync('src/components/FPSMeter.tsx', 'utf8');
+code = code.replace("import { perfTracker } from '../utils';", "");
+code = code.replace(/renderTime: perfTracker\.canvasRenderTimeMs/g, "renderTime: 0");
+code = code.replace(/logicTime: perfTracker\.logicLoopTimeMs/g, "logicTime: 0");
+code = code.replace(/reactRenders: perfTracker\.reactRenderCount/g, "reactRenders: 0");
+code = code.replace(/activeBlobs: perfTracker\.activeBlobsCount/g, "activeBlobs: 0");
+code = code.replace(/dyingTiles: perfTracker\.dyingTilesCount/g, "dyingTiles: 0");
+code = code.replace(/jumpAnims: perfTracker\.jumpAnimsCount/g, "jumpAnims: 0");
+code = code.replace(/perfTracker\.reactRenderCount = 0;/g, "");
+fs.writeFileSync('src/components/FPSMeter.tsx', code);

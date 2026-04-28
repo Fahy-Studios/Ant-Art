@@ -1,19 +1,28 @@
-
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Tile, Level, GameStatus, Blob, ActiveBlob, JumpAnimation } from './types';
 import { generateLevel } from './generator';
 import { motion, AnimatePresence } from 'motion/react';
-import { RotateCcw, ArrowLeft, Star, List, Lock } from 'lucide-react';
-import { CELL_SIZE, GRID_GAP, playSound, drawAntOnCanvas, MAX_WAITING_SLOTS } from './utils';
+import { RotateCcw, ArrowLeft, Star, List, Lock, Hand, Shuffle, Plus, HelpCircle, Coins } from 'lucide-react';
+import { CELL_SIZE, GRID_GAP, playSound, drawAntOnCanvas } from './utils';
 import { AntSVG } from './components/AntSVG';
 import { GameOverlay } from './components/GameOverlay';
 import { StartScreen } from './components/StartScreen';
+import { Shop } from './components/shop/Shop';
 import { ContentCreator } from './components/ContentCreator';
 import { LevelSelect } from './components/LevelSelect';
 import { LEVEL_GRIDS } from './levels';
 import { BottomNav } from './components/BottomNav';
 
 const MAX_SIMULTANEOUS_ANTS = 5;
+const VISIBLE_QUEUE_ANTS = 4; // First N ants in queue are visible (including the front one)
+
+// Power-up Costs
+const COSTS = {
+  HAND: 150,
+  SHUFFLE: 100,
+  SLOT: 250,
+  SUPER: 300
+};
 
 interface DyingTile {
   id: string;
@@ -31,6 +40,7 @@ export default function App() {
   const [status, setStatus] = useState<GameStatus>('start_screen');
   const [queues, setQueues] = useState<Blob[][]>([]);
   const [waitingSlots, setWaitingSlots] = useState<Blob[]>([]);
+  const [maxWaitingSlots, setMaxWaitingSlots] = useState<number>(5);
   const [selectedBlob, setSelectedBlob] = useState<{ source: 'queue' | 'waiting'; index: number; blob: Blob } | null>(null);
   const [activeBlobs, setActiveBlobs] = useState<ActiveBlob[]>([]);
   const [jumpAnims, setJumpAnims] = useState<JumpAnimation[]>([]);
@@ -39,6 +49,23 @@ export default function App() {
   const [padAnims, setPadAnims] = useState({ in: 0, out: 0 });
   const [lossReason, setLossReason] = useState<string>('');
   
+  // Currency
+  const [coins, setCoins] = useState(() => {
+    const saved = localStorage.getItem('game_coins');
+    return saved ? parseInt(saved, 10) : 1000;
+  });
+
+  const [hearts] = useState(5); // Fixed for now, could be connected later
+
+  useEffect(() => {
+    localStorage.setItem('game_coins', coins.toString());
+  }, [coins]);
+
+  // Power-up states
+  const [handPowerupActive, setHandPowerupActive] = useState(false);
+  const [shufflePowerupActive, setShufflePowerupActive] = useState(false);
+  const [superAntPowerupActive, setSuperAntPowerupActive] = useState(false);
+
   // State for dynamic scaling to fit mobile screens
   const [scale, setScale] = useState(1);
     const containerRef = useRef<HTMLDivElement>(null);
@@ -140,7 +167,7 @@ export default function App() {
     }
     setGrid(newGrid);
     setQueues(l.queues.map(q => [...q]));
-    setWaitingSlots(Array(MAX_WAITING_SLOTS).fill(undefined));
+    setWaitingSlots(Array(maxWaitingSlots).fill(undefined));
     setStatus('selecting_blob');
     setSelectedBlob(null);
     setActiveBlobs([]);
@@ -149,11 +176,14 @@ export default function App() {
     setActiveCounter(0);
     setPadAnims({ in: 0, out: 0 });
     setLossReason('');
+    setHandPowerupActive(false);
+    setShufflePowerupActive(false);
+    setSuperAntPowerupActive(false);
     
     // Clear refs on reset
     reservedSlotsRef.current.clear();
     processedAnimsRef.current.clear();
-  }, []);
+  }, [maxWaitingSlots]);
 
   const handleStartGame = () => {
     initLevel(currentLevelNumber);
@@ -195,7 +225,7 @@ export default function App() {
                             if (grid[nr][nc].state === 'colored' && grid[nr][nc].color === color) {
                                 targets.push({ r: nr, c: nc, dist: level.rows - 1 - nr, entryCol: entryCol });
                             } else if (grid[nr][nc].state === 'path') {
-                                q.push({ r: nr, c: nc });
+                                q.push({ nr, nc });
                             }
                         }
                     }
@@ -217,16 +247,9 @@ export default function App() {
 
   const getAbsoluteElementCenter = (source: 'queue' | 'waiting', index: number) => {
       let el: HTMLElement | null = null;
-      if (source === 'queue') el = queueRefs.current[index];
-      else el = waitingRefs.current[index];
+      if (source === 'waiting') el = waitingRefs.current[index];
       if (!el) return {x: 0, y: 0};
       const rect = el.getBoundingClientRect();
-      if (source === 'queue') {
-          // The el is the queue container. The first ant sits right at the top.
-          // Visual height of scale(0.75) ant is ~45px. Center is ~22px from top.
-          // Let's use 30px just to be safe.
-          return { x: rect.left + rect.width / 2, y: rect.top + 30 };
-      }
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   };
 
@@ -257,22 +280,164 @@ export default function App() {
       }]);
   };
 
-  const handleQueueClick = (queueIdx: number) => {
+  
+  
+  const handleGridClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!superAntPowerupActive || !canvasRef.current || !level) return;
+    
+    const rect = canvasRef.current.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    
+    // Reverse the transformations applied in render
+    const scaledX = x / scale;
+    const scaledY = y / scale;
+    
+    const translatedX = scaledX - (CELL_SIZE + GRID_GAP) * 1.5;
+    const translatedY = scaledY - (CELL_SIZE + GRID_GAP) * 1.5;
+    
+    // Find grid col/row
+    const col = Math.floor(translatedX / (CELL_SIZE + GRID_GAP));
+    const row = Math.floor(translatedY / (CELL_SIZE + GRID_GAP));
+    
+    if (row >= 0 && row < level.rows && col >= 0 && col < level.cols) {
+        const clickedTile = grid[row][col];
+        if (clickedTile.state === 'colored') {
+            const targetColor = clickedTile.color;
+            
+            // Clean all cubes of the same color
+            let newGrid = [...grid];
+            const newDyingTiles: DyingTile[] = [];
+            for (let r = 0; r < level.rows; r++) {
+                let rowMutated = false;
+                for (let c = 0; c < level.cols; c++) {
+                    if (newGrid[r][c].state === 'colored' && newGrid[r][c].color === targetColor) {
+                        if (!rowMutated) {
+                            newGrid[r] = [...newGrid[r]];
+                            rowMutated = true;
+                        }
+                        newGrid[r][c] = { ...newGrid[r][c], state: 'path' };
+                        newDyingTiles.push({ id: crypto.randomUUID(), r, c, color: targetColor, startTime: performance.now(), duration: 500 });
+                    }
+                }
+            }
+            
+            if (newDyingTiles.length > 0) {
+               setGrid(newGrid);
+               setDyingTiles(prev => [...prev, ...newDyingTiles]);
+               playSound(523, 'sine', 0.2); // play sound for cleaning
+               
+               // Remove ants of the same color from queues
+               setQueues(prevQueues => {
+                  return prevQueues.map(queue => queue.filter(b => b.color !== targetColor));
+               });
+               
+               // Consume powerup
+               setSuperAntPowerupActive(false);
+            }
+        }
+    }
+  };
+
+
+  const handleShuffleQueues = () => {
+      if (coins < COSTS.SHUFFLE) {
+          setStatus('shop');
+          return;
+      }
+      
+      setCoins(prev => prev - COSTS.SHUFFLE);
+      setQueues(prev => {
+          const allBlobs = [];
+          prev.forEach(q => q.forEach(b => allBlobs.push(b)));
+          
+          // shuffle array
+          for (let i = allBlobs.length - 1; i > 0; i--) {
+              const j = Math.floor(Math.random() * (i + 1));
+              [allBlobs[i], allBlobs[j]] = [allBlobs[j], allBlobs[i]];
+          }
+          
+          const newQueues = prev.map(q => []);
+          let idx = 0;
+          prev.forEach((q, i) => {
+             for(let j=0; j<q.length; j++) {
+                 newQueues[i].push(allBlobs[idx++]);
+             }
+          });
+          return newQueues;
+      });
+      setShufflePowerupActive(true);
+      setTimeout(() => setShufflePowerupActive(false), 200);
+      playSound(300, 'sine', 0.1);
+  };
+
+  const handleQueueClick = (queueIdx: number, blobIdx: number, event: React.MouseEvent) => {
     if (activeCounter >= MAX_SIMULTANEOUS_ANTS) return;
-    if (queues[queueIdx].length === 0) return;
-    const blob = queues[queueIdx][0];
+    if (queues[queueIdx].length <= blobIdx) return;
+    
+    if (handPowerupActive) {
+      if (blobIdx > 0) {
+        // Can pick any ant with hand powerup
+        const blob = { ...queues[queueIdx][blobIdx], isHidden: false };
+        const target = findNearestTarget(blob.color);
+        
+        const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+        const startX = rect.left + rect.width / 2;
+        const startY = rect.top + rect.height / 2;
+        const endPos = getAbsoluteCellCenter(level!.rows, -1);
+        
+        setJumpAnims(prev => [...prev, {
+            id: crypto.randomUUID(), startX, startY, endX: endPos.x, endY: endPos.y,
+            startTime: performance.now(), duration: 500,
+            progress: 0, blob, targetCol: -1, targetRow: level!.rows, isBounce: false, finalTargetCol: target ? target.c : -1, finalTargetRow: target ? target.r : -1
+        }]);
+
+        setQueues(prev => { 
+            const next = [...prev]; 
+            const newQueue = [...next[queueIdx]];
+            newQueue.splice(blobIdx, 1);
+            next[queueIdx] = newQueue;
+            return next; 
+        });
+        playSound(440, 'square', 0.1);
+        setHandPowerupActive(false); // consume powerup
+        return;
+      }
+    } else {
+        // Normal logic: can only click the front ant (bIdx === 0)
+        if (blobIdx !== 0) return;
+    }
+    
+    const blob = { ...queues[queueIdx][blobIdx], isHidden: false };
     
     const target = findNearestTarget(blob.color);
-    // Always launch to the IN pad! If there's no target, it will follow the outer edge and exit.
-    startJumpAnim(blob, -1, level!.rows, 'queue', queueIdx, false, target ? target.c : -1, target ? target.r : -1); 
-    setQueues(prev => { const next = [...prev]; next[queueIdx] = next[queueIdx].slice(1); return next; });
+    
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const startX = rect.left + rect.width / 2;
+    const startY = rect.top + rect.height / 2;
+    const endPos = getAbsoluteCellCenter(level!.rows, -1);
+    
+    setJumpAnims(prev => [...prev, {
+        id: crypto.randomUUID(), startX, startY, endX: endPos.x, endY: endPos.y,
+        startTime: performance.now(), duration: 500,
+        progress: 0, blob, targetCol: -1, targetRow: level!.rows, isBounce: false, finalTargetCol: target ? target.c : -1, finalTargetRow: target ? target.r : -1
+    }]);
+
+    setQueues(prev => { 
+        const next = [...prev]; 
+        const newQueue = [...next[queueIdx]];
+        newQueue.splice(blobIdx, 1);
+        next[queueIdx] = newQueue;
+        return next; 
+    });
     playSound(440, 'square', 0.1);
+    if (handPowerupActive) setHandPowerupActive(false);
   };
 
   const handleWaitingSlotSelect = (slotIdx: number) => {
     if (activeCounter >= MAX_SIMULTANEOUS_ANTS) return;
     if (!waitingSlots[slotIdx]) return;
-    const blob = waitingSlots[slotIdx];
+    const blob = { ...waitingSlots[slotIdx], isHidden: false };
     
     const target = findNearestTarget(blob.color);
     
@@ -309,7 +474,7 @@ export default function App() {
     let newWaitingSlots = [...waitingSlots];
     newWaitingSlots[slotIdx] = undefined as any;
     
-    for (let i = slotIdx + 1; i < MAX_WAITING_SLOTS; i++) {
+    for (let i = slotIdx + 1; i < maxWaitingSlots; i++) {
         if (newWaitingSlots[i]) {
             const shiftingBlob = newWaitingSlots[i];
             startJumpAnim(shiftingBlob, i - 1, -1, 'waiting', i, true, -1, -1);
@@ -320,6 +485,43 @@ export default function App() {
     setWaitingSlots(newWaitingSlots);
     
     playSound(440, 'square', 0.1);
+  };
+
+  const handleAddSlot = () => {
+    if (coins < COSTS.SLOT) {
+        setStatus('shop');
+        return;
+    }
+    setCoins(prev => prev - COSTS.SLOT);
+    setMaxWaitingSlots(prev => prev + 1);
+    setWaitingSlots(prev => [...prev, undefined as any]);
+    playSound(600, 'sine', 0.1);
+  };
+
+  const handleActivateHand = () => {
+    if (handPowerupActive) {
+      setHandPowerupActive(false);
+      return;
+    }
+    if (coins < COSTS.HAND) {
+      setStatus('shop');
+      return;
+    }
+    setCoins(prev => prev - COSTS.HAND);
+    setHandPowerupActive(true);
+  };
+
+  const handleActivateSuper = () => {
+    if (superAntPowerupActive) {
+      setSuperAntPowerupActive(false);
+      return;
+    }
+    if (coins < COSTS.SUPER) {
+      setStatus('shop');
+      return;
+    }
+    setCoins(prev => prev - COSTS.SUPER);
+    setSuperAntPowerupActive(true);
   };
 
   // Jump animation pure calculating runner
@@ -453,6 +655,10 @@ export default function App() {
       
       if (isClear) { 
           setStatus('won'); 
+          // Award coins immediately on win
+          const reward = 50 + (currentLevelNumber * 5);
+          setCoins(prev => prev + reward);
+          
           playSound(523.25, 'square', 0.1); 
           setTimeout(() => playSound(659.25, 'square', 0.1), 100); 
           setTimeout(() => playSound(783.99, 'square', 0.2), 200); 
@@ -469,7 +675,7 @@ export default function App() {
         // Delay slot reservation until the ant reaches the jump point at the bottom left
         setActiveBlobs(prevAbs => prevAbs.map(a => a.id === id ? { ...a, isExiting: true, targetWaitingSlot: undefined, startTime: performance.now(), duration: 50, moveProgress: 0, prevRow: a.row, prevCol: a.col } : a));
       }
-  }, [grid, level, waitingSlots, scale]);
+  }, [grid, level, waitingSlots, scale, currentLevelNumber]);
 
   // Movement Thinking logic
   useEffect(() => {
@@ -523,7 +729,7 @@ export default function App() {
                 if (row === DEST_ROW && col === DEST_COL && currentPassedOut) {
                     // Reached the jump point above IN pad! Now we check for a slot and bounce.
                     let targetWaitingSlot = -1;
-                    for(let i = 0; i < MAX_WAITING_SLOTS; i++) { 
+                    for(let i = 0; i < maxWaitingSlots; i++) { 
                         if (!waitingSlots[i] && !reservedSlotsRef.current.has(i)) { 
                             targetWaitingSlot = i; break; 
                         } 
@@ -599,27 +805,10 @@ export default function App() {
                 
                 // Collision Detection for Exiting
                 if (occupiedTiles.has(nextKey) || claimedTilesThisTick.has(nextKey)) {
-                    // There is an ant in the way!
-                    const blockingAntId = occupiedTiles.get(nextKey);
-                    if (blockingAntId) {
-                        const blockingAnt = activeBlobs.find(a => a.id === blockingAntId);
-                        // Is the blocking ant mutually blocked by US? (Head-on collision)
-                        // If it is, we climb over them (swap tiles). But we only need to move ourselves, and let the other ant handle its own pathing next turn, or we force it now.
-                        // For simplicity: If the tile is occupied, we just WAIT (skip this turn).
-                        // If it's a permanent deadlock, they will sit there.
-                        // To prevent permanent deadlock, let's implement the Climb Over!
-                        if (blockingAnt && blockingAnt.moveProgress === 1 && blockingAnt.isExiting && blockingAnt.row === nextR && blockingAnt.col === nextC) {
-                           // The other ant is also exiting and waiting. Let's just swap!
-                           // We will move to nextR/nextC. But wait, if we both move into each other, we pass through.
-                           // Actually, if we just IGNORE collision when exiting, they visually clip through each other. This is Options A "Climb Over"!
-                           // "Because of our smooth 120ms animation interpolation, swapping their coordinates will visually look exactly like they are fluidly sliding past/over each other"
-                           // SO FOR EXITING ANTS ON THE OUTER RING, WE JUST ALLOW CLIP!
-                        } else {
-                            // If we are inside the grid and hit a working ant, we WAIT.
-                            updates.set(id, { ...ant, startTime: newStartTime, duration: 50, moveProgress: 0 });
-                            return; // Skip turn
-                        }
-                    } else {
+                    // Head-on collision or traffic! Just clip through on the outer ring.
+                    // If we are inside the grid and hit a working ant, we WAIT.
+                    const isInside = nextR >= 0 && nextR < level!.rows && nextC >= 0 && nextC < level!.cols;
+                    if (isInside) {
                         updates.set(id, { ...ant, startTime: newStartTime, duration: 50, moveProgress: 0 });
                         return; // Skip turn
                     }
@@ -703,32 +892,17 @@ export default function App() {
                     const next = foundPath[0];
                     const nextKey = `${next.r},${next.c}`;
                     
-                    // Traffic & Collision Check before moving!
+                    // Collision check inside the grid - if deadlocked, allow clip through to avoid lag/stuck
                     const isOccupiedBy = occupiedTiles.get(nextKey);
                     if (isOccupiedBy || claimedTilesThisTick.has(nextKey)) {
                         const blockingAnt = activeBlobs.find(a => a.id === isOccupiedBy);
-                        // Is this a head-on deadlock?
-                        // If the blocking ant is finished moving, and its lastDir is opposite to ours, it's a deadlock!
-                        // Actually, the simplest 'Climb Over' logic: if we hit an ant, we just ALLOW the overlap for 1 step!
-                        // "Because of our smooth 120ms animation interpolation, swapping their coordinates will visually look exactly like they are fluidly sliding past/over each other"
-                        // So if we just ignore the collision, they literally walk through each other gracefully!
-                        // Wait, the user said "If this happens, one of the ants should wait until the other ant passes. but there are edge cases where the ants are heading in opposite direction and could end up stuck in place. what solution do you recommend for that]"
-                        // I recommended: "Option A: The "Climb Over" (Polite Swap)".
-                        // Which means: They WAIT normally, but if deadlocked, they swap.
-                        
-                        let isDeadlock = false;
+                        // Deadlock detection: if blocking ant is also thinking/waiting, just clip through.
                         if (blockingAnt && blockingAnt.moveProgress === 1) {
-                            // If the blocking ant is finished moving, and its lastDir is opposite to ours, it's a deadlock!
-                            // Or, if it's completely trapped. 
-                            // The simplest "Climb Over" (Polite Swap) logic: if an ant is completely blocked by another ant that is ALSO waiting to move, we temporarily allow them to share the tile to swap positions and break the deadlock!
-                            isDeadlock = true; 
-                        }
-                        
-                        if (!isDeadlock) {
+                            // allow clip!
+                        } else {
                             updates.set(id, { ...ant, startTime: newStartTime, duration: 50, moveProgress: 0 });
-                            return; // The other ant is currently animating/moving. We must wait! Skip this turn!
+                            return;
                         }
-                        // If deadlock, we proceed with the move (climb over)!
                     }
                     
                     claimedTilesThisTick.add(nextKey);
@@ -739,8 +913,6 @@ export default function App() {
                     playSound(300, 'sine', 0.05); 
                 } else {
                     // Check if we are stuck because of another ant, or truly finished.
-                    // If there is ANY valid target color left, but no path, we might just be blocked by traffic.
-                    // Run a relaxed BFS ignoring occupiedTiles to see if a path technically exists.
                     let pathExistsIfEmpty = false;
                     const relaxQ = [{r: row, c: col}];
                     const relaxVisited = new Set([`${row},${col}`]);
@@ -766,11 +938,12 @@ export default function App() {
                     }
 
                     if (pathExistsIfEmpty) {
-                        // We are just stuck in traffic! Wait (skip turn).
+                        // Traffic jam - just clip through to avoid lag if stuck
+                        // Since I'm thinking and I see a target exists but I can't reach it due to occupiedTiles, 
+                        // I'll just wait a bit, but we should make sure this doesn't loop forever.
                         updates.set(id, { ...ant, startTime: newStartTime, duration: 50, moveProgress: 0 });
                         return;
                     } else {
-                        // Truly nowhere to go.
                         finishBlobMove(ant); 
                     }
                 }
@@ -1095,7 +1268,7 @@ export default function App() {
             if (p < 0.3) {
                 // Expanding phase (0 to 0.3)
                 const expandP = p / 0.3;
-                // Ease out sine for pop effect
+                // Ease out scale sine for pop effect
                 scaleMultiplier = 1 + Math.sin(expandP * (Math.PI / 2)) * 0.5; 
             } else {
                 // Shrinking phase (0.3 to 1)
@@ -1128,7 +1301,7 @@ export default function App() {
   const navHandlers = {
     onStartClick: () => setStatus('level_select'),
     onShopClick: () => setStatus('shop'),
-    onExtraClick: () => setStatus('extra'),
+    onExtraClick: handleAddSlot,
   };
 
   const PlaceholderScreen = ({ title, onBack }: { title: string, onBack: () => void }) => (
@@ -1146,11 +1319,11 @@ export default function App() {
 
   if (status === 'start_screen') return (
     <>
-      <StartScreen onStart={handleStartGame} onContentCreator={handleContentCreator} currentLevel={currentLevelNumber} />
+      <StartScreen onStart={handleStartGame} onContentCreator={handleContentCreator} currentLevel={currentLevelNumber} coins={coins} hearts={hearts} onOpenShop={() => setStatus('shop')} />
       <BottomNav {...navHandlers} activeTab="start" />
     </>
   );
-  if (status === 'shop') return <PlaceholderScreen title="SHOP" onBack={() => setStatus('start_screen')} />;
+  if (status === 'shop') return <Shop onBack={() => setStatus(level ? 'selecting_blob' : 'start_screen')} coins={coins} setCoins={setCoins} />;
   if (status === 'extra') return <PlaceholderScreen title="EXTRA" onBack={() => setStatus('start_screen')} />;
   if (status === 'level_select') return <LevelSelect onSelect={handleSelectLevel} onBack={() => setStatus('start_screen')} />;
   if (status === 'content_creator') return <ContentCreator onBack={() => setStatus('start_screen')} />;
@@ -1164,7 +1337,13 @@ export default function App() {
         </button>
         <div className="flex flex-col items-center">
           <h1 className="text-xl font-black text-slate-800 tracking-tight leading-none">Level {currentLevelNumber}</h1>
-          
+          <div className="flex items-center gap-1 mt-1 px-3 py-0.5 bg-amber-100 rounded-full border border-amber-200">
+             <Coins size={12} className="text-amber-600" />
+             <span className="text-[10px] font-black text-amber-700">{coins.toLocaleString()}</span>
+             <button onClick={() => setStatus('shop')} className="ml-1 w-4 h-4 bg-green-500 rounded-full flex items-center justify-center text-white">
+                <Plus size={10} strokeWidth={4} />
+             </button>
+          </div>
         </div>
         <button onClick={() => initLevel(currentLevelNumber)} className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-sm text-blue-500 hover:bg-blue-50 transition-colors">
             <RotateCcw size={18} />
@@ -1174,7 +1353,7 @@ export default function App() {
       {jumpAnims.map(anim => (
         <div key={anim.id} className="fixed inset-0 pointer-events-none" style={{ zIndex: 9999 }}>
             <motion.div style={{ position: 'absolute', left: 0, top: 0, x: anim.startX + (anim.endX - anim.startX) * anim.progress - 23, y: anim.startY + (anim.endY - anim.startY) * anim.progress - Math.sin(anim.progress * Math.PI) * 100 - 30, scale: 1.0 - (anim.progress * 0.25) + (Math.sin(anim.progress * Math.PI) * 0.3) }}>
-                <AntSVG color={anim.blob.color} digit={anim.blob.digit} scale={1} />
+                <AntSVG color={anim.blob.color} digit={anim.blob.digit} scale={1} isHidden={anim.blob.isHidden} />
             </motion.div>
         </div>
       ))}
@@ -1186,7 +1365,8 @@ export default function App() {
              ref={canvasRef} 
              width={(level.cols * (CELL_SIZE + GRID_GAP) - GRID_GAP + 3 * (CELL_SIZE + GRID_GAP)) * scale} 
              height={(level.rows * (CELL_SIZE + GRID_GAP) - GRID_GAP + 3 * (CELL_SIZE + GRID_GAP)) * scale} 
-             className="touch-none z-10" 
+             onClick={handleGridClick}
+             className={`touch-none z-10 ${superAntPowerupActive ? 'cursor-pointer' : ''}`} 
              style={{ position: 'relative', zIndex: 10, overflow: 'visible' }} 
           />
         </div>
@@ -1200,13 +1380,13 @@ export default function App() {
       
       <div className="w-full max-w-md bg-white/60 backdrop-blur-md p-2 sm:p-3 rounded-[1.25rem] sm:rounded-[1.5rem] shadow-sm border border-white flex justify-center z-0 relative overflow-x-auto no-scrollbar shrink-0">
          <div className="flex gap-2 sm:gap-[8px] justify-center w-max min-w-full px-2">
-          {Array.from({ length: MAX_WAITING_SLOTS }).map((_, idx) => {
+          {Array.from({ length: maxWaitingSlots }).map((_, idx) => {
             const blob = waitingSlots[idx];
             const isJumping = jumpAnims.some(a => a.isBounce && a.targetCol === idx);
             return (
               <div key={idx} className="flex flex-col items-center relative flex-shrink-0">
                   <motion.button ref={el => waitingRefs.current[idx] = el} whileTap={blob && !isJumping ? { scale: 0.95 } : {}} onClick={() => handleWaitingSlotSelect(idx)} disabled={!blob} className={`w-[52px] h-[54px] sm:w-[60px] sm:h-[60px] rounded-[12px] sm:rounded-[16px] bg-slate-100 shadow-inner flex items-center justify-center overflow-hidden transition-all ${blob ? 'cursor-pointer hover:brightness-105 ring-2 ring-blue-300' : 'cursor-default'}`}>
-                    {blob && !isJumping ? <AntSVG color={blob.color} digit={blob.digit} scale={0.75} isIdle={true} /> : <div className="w-full h-full rounded-xl m-1 flex items-center justify-center bg-transparent"></div>}
+                    {blob && !isJumping ? <AntSVG color={blob.color} digit={blob.digit} scale={0.75} isIdle={true} isHidden={blob.isHidden} /> : <div className="w-full h-full rounded-xl m-1 flex items-center justify-center bg-transparent"></div>}
                   </motion.button>
               </div>
             );
@@ -1214,14 +1394,33 @@ export default function App() {
         </div>
       </div>
 
-      <div className="w-full max-w-md flex gap-4 sm:gap-6 justify-center z-0 relative shrink-0 h-[109px] sm:h-[114px] overflow-hidden items-start px-2 mt-1">
+      <div className={`w-full max-w-md flex gap-4 sm:gap-6 justify-center z-0 relative shrink-0 h-[109px] sm:h-[114px] overflow-hidden items-start px-2 mt-1 transition-all ${handPowerupActive ? 'ring-2 ring-yellow-400 rounded-lg p-1' : ''}`}>
         {queues.map((queue, qIdx) => (
-            <div key={qIdx} className="flex flex-col gap-0 items-center" ref={el => { if(el) queueRefs.current[qIdx] = el }}>
+            <div key={qIdx} className="flex flex-col gap-0 items-center">
               {queue.map((blob, bIdx) => {
-                const isJumping = bIdx === 0 && jumpAnims.some(a => !a.isBounce && selectedBlob?.source === 'queue' && selectedBlob.index === qIdx);
+                const isJumping = jumpAnims.some(a => a.blob.id === blob.id);
+                // Can click if hand powerup is active OR it is the first blob
+                const canClick = handPowerupActive || bIdx === 0;
+                const isVisible = bIdx < VISIBLE_QUEUE_ANTS;
+                
                 return (
-                    <motion.button layout="position" transition={{ type: "spring", stiffness: 400, damping: 30 }}  key={blob.id || `${qIdx}-${bIdx}`} whileTap={bIdx === 0 && !isJumping ? { scale: 0.95 } : {}} onClick={() => bIdx === 0 && handleQueueClick(qIdx)} disabled={bIdx !== 0 || (activeCounter >= MAX_SIMULTANEOUS_ANTS)} className={`flex items-center justify-center transition-all ${bIdx === 0 ? 'cursor-pointer hover:brightness-110 drop-shadow-md z-10' : 'opacity-60 scale-95 pointer-events-none -mt-4 z-0'} ${bIdx === 0 && activeCounter >= MAX_SIMULTANEOUS_ANTS ? 'opacity-40 grayscale cursor-not-allowed' : ''}`} >
-                      {!isJumping && <AntSVG color={blob.color} digit={blob.digit} scale={0.75} isIdle={true} />}
+                    <motion.button 
+                        layout="position" 
+                        transition={{ type: "spring", stiffness: 400, damping: 30 }}  
+                        key={blob.id || `${qIdx}-${bIdx}`} 
+                        whileTap={!isJumping && canClick ? { scale: 0.95 } : {}} 
+                        onClick={(e) => handleQueueClick(qIdx, bIdx, e)} 
+                        disabled={activeCounter >= MAX_SIMULTANEOUS_ANTS || (!canClick && !handPowerupActive && bIdx !== 0)} 
+                        style={{ zIndex: 10 - bIdx }}
+                        className={`flex items-center justify-center transition-all ${canClick ? 'cursor-pointer hover:brightness-110 drop-shadow-md' : 'cursor-default'} ${bIdx > 0 ? '-mt-4' : ''} ${activeCounter >= MAX_SIMULTANEOUS_ANTS ? 'opacity-40 grayscale cursor-not-allowed' : ''} ${handPowerupActive && bIdx > 0 ? 'ring-2 ring-yellow-400 rounded-full bg-yellow-100/30' : ''}`} 
+                    >
+                      {!isJumping && isVisible && bIdx === 0 && <AntSVG color={blob.color} digit={blob.digit} scale={0.75} isIdle={true} isHidden={blob.isHidden} />}
+                      {!isJumping && isVisible && bIdx > 0 && handPowerupActive && <AntSVG color={blob.color} digit={blob.digit} scale={0.75} isIdle={true} isHidden={blob.isHidden} />}
+                      {!isJumping && isVisible && bIdx > 0 && !handPowerupActive && <AntSVG color={blob.color} digit={blob.digit} scale={0.75} isIdle={true} isHidden={blob.isHidden} />}
+                      {!isJumping && !isVisible && (
+                        <div className="w-[45px] h-[45px] bg-slate-200 rounded-full flex items-center justify-center shadow-inner border border-slate-100 opacity-50" style={{ transform: 'scale(0.75)' }}>
+                        </div>
+                      )}
                     </motion.button>
                 );
               })}
@@ -1231,14 +1430,47 @@ export default function App() {
       </div>
             {/* Power-ups Section */}
       <div className="w-full max-w-md bg-white/90 backdrop-blur-md p-3 sm:p-4 rounded-[1.5rem] sm:rounded-[2rem] shadow-sm border border-white flex justify-center gap-3 sm:gap-4 mt-auto mb-2 z-0 relative shrink-0">
-        {[1, 2, 3, 4].map((i) => (
-          <div key={i} className="flex flex-col items-center">
-            <button disabled className="w-[52px] h-[52px] sm:w-[60px] sm:h-[60px] bg-slate-100 rounded-2xl shadow-inner flex flex-col items-center justify-center text-slate-400 relative overflow-hidden opacity-80 cursor-not-allowed">
-              <Lock size={20} strokeWidth={2.5} className="text-slate-400/80 mb-0.5" />
-              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Locked</span>
+        <div className="flex flex-col items-center">
+          <button onClick={handleActivateHand} className={`w-[52px] h-[52px] sm:w-[60px] sm:h-[60px] bg-slate-100 rounded-2xl shadow-inner flex flex-col items-center justify-center text-slate-600 relative overflow-hidden transition-all ${handPowerupActive ? 'bg-yellow-100 ring-2 ring-yellow-400 text-yellow-600' : 'hover:bg-slate-200'}`}>
+            <Hand size={20} strokeWidth={2.5} className={`mb-0.5 ${handPowerupActive ? 'text-yellow-500' : 'text-slate-500'}`} />
+            <span className="text-[9px] font-bold uppercase tracking-wider">Hand</span>
+            <div className="absolute top-0 right-0 bg-amber-500 text-white text-[8px] font-black px-1 rounded-bl-lg flex items-center gap-0.5">
+               <Coins size={6} />
+               {COSTS.HAND}
+            </div>
+          </button>
+        </div>
+        <div className="flex flex-col items-center">
+            <button onClick={handleShuffleQueues} className={`w-[52px] h-[52px] sm:w-[60px] sm:h-[60px] bg-slate-100 rounded-2xl shadow-inner flex flex-col items-center justify-center text-slate-600 relative overflow-hidden transition-all ${shufflePowerupActive ? 'bg-blue-100 ring-2 ring-blue-400 text-blue-600 scale-95' : 'hover:bg-slate-200'}`}>
+              <Shuffle size={20} strokeWidth={2.5} className={`mb-0.5 ${shufflePowerupActive ? 'text-blue-500' : 'text-slate-500'}`} />
+              <span className="text-[9px] font-bold uppercase tracking-wider">Shuffle</span>
+              <div className="absolute top-0 right-0 bg-amber-500 text-white text-[8px] font-black px-1 rounded-bl-lg flex items-center gap-0.5">
+                <Coins size={6} />
+                {COSTS.SHUFFLE}
+              </div>
             </button>
           </div>
-        ))}
+        <div className="flex flex-col items-center">
+          <button onClick={handleAddSlot} className="w-[52px] h-[52px] sm:w-[60px] sm:h-[60px] bg-slate-100 rounded-2xl shadow-inner flex flex-col items-center justify-center text-slate-600 hover:bg-slate-200 transition-all relative overflow-hidden">
+            <Plus size={20} strokeWidth={2.5} className="text-green-500 mb-0.5" />
+            <span className="text-[9px] font-bold uppercase tracking-wider">Slot +</span>
+            <div className="absolute top-0 right-0 bg-amber-500 text-white text-[8px] font-black px-1 rounded-bl-lg flex items-center gap-0.5">
+               <Coins size={6} />
+               {COSTS.SLOT}
+            </div>
+          </button>
+        </div>
+                <div className="flex flex-col items-center">
+            <button onClick={handleActivateSuper} className={`w-[52px] h-[52px] sm:w-[60px] sm:h-[60px] bg-slate-100 rounded-2xl shadow-inner flex flex-col items-center justify-center text-slate-600 relative overflow-hidden transition-all ${superAntPowerupActive ? 'bg-purple-100 ring-2 ring-purple-400 text-purple-600' : 'hover:bg-slate-200'}`}>
+              <Star size={20} strokeWidth={2.5} className={`mb-0.5 ${superAntPowerupActive ? 'text-purple-500' : 'text-slate-500'}`} />
+              <span className="text-[9px] font-bold uppercase tracking-wider">Super</span>
+              <div className="absolute top-0 right-0 bg-amber-500 text-white text-[8px] font-black px-1 rounded-bl-lg flex items-center gap-0.5">
+                <Coins size={6} />
+                {COSTS.SUPER}
+              </div>
+            </button>
+          </div>
+
       </div>
 
       
@@ -1246,7 +1478,10 @@ export default function App() {
       <GameOverlay 
         status={status} 
         lossReason={lossReason} 
-        onNextLevel={() => { const next = currentLevelNumber + 1; initLevel(next); }} 
+        onNextLevel={() => { 
+          const next = currentLevelNumber + 1; 
+          initLevel(next); 
+        }} 
         onRestart={() => initLevel(currentLevelNumber)} 
         onHome={() => setStatus("start_screen")} 
         coinsEarned={50 + (currentLevelNumber * 5)} 
